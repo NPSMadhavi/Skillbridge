@@ -610,9 +610,9 @@ export class VoiceTutorManager {
 
       followUpTimeoutMs: 12000,
 
-      speechRmsThreshold: 18,
+      speechRmsThreshold: 12,
 
-      silenceRmsThreshold: 10,
+      silenceRmsThreshold: 7,
 
       silenceDurationMs: 2000,
 
@@ -1333,12 +1333,16 @@ export class VoiceTutorManager {
 
             const silenceDuration = now - this.lastSpeechTime;
             const totalDuration = now - this.recordingStartTime;
-            const maxMs = (this.recordingStateAtStart === TutorState.SLEEPING)
-              ? this.options.maxRecordingMs
+            const isWakeCapture = (this.recordingStateAtStart === TutorState.SLEEPING);
+            const effectiveSilenceMs = isWakeCapture
+              ? Math.min(this.options.silenceDurationMs, 950)
+              : this.options.silenceDurationMs;
+            const maxMs = isWakeCapture
+              ? Math.min(this.options.maxRecordingMs, 4500)
               : Math.min(this.options.maxRecordingMs, 15000);
 
             if (
-              (silenceDuration >= this.options.silenceDurationMs && totalDuration >= 800) ||
+              (silenceDuration >= effectiveSilenceMs && totalDuration >= 800) ||
               totalDuration >= maxMs
             ) {
               this.log(
@@ -2722,15 +2726,21 @@ export class VoiceTutorManager {
           this.clearBuffers();
 
           if (
-            this.state === TutorState.SLEEPING ||
             this.state === TutorState.RETURN_TO_SLEEP ||
             this.state === TutorState.ERROR
           ) {
             return;
           }
 
-          // Clear post-TTS mute so the first question is not discarded
+          // Clear post-TTS mute so the next wake/question is not discarded
           this.ttsMutedUntil = 0;
+
+          if (this.state === TutorState.SLEEPING) {
+            if (this.isMounted && !this.isTutorSpeaking && !this.recognition) {
+              this.restartSpeechRecognition(true);
+            }
+            return;
+          }
 
           if (this.state === TutorState.ARIA_GREETING) {
             this.setState(TutorState.ACTIVE_LISTENING);
@@ -2879,9 +2889,15 @@ export class VoiceTutorManager {
 
     this.clearFollowUpTimeout();
 
+    if (this.cooldownTimeoutId) {
+      clearTimeout(this.cooldownTimeoutId);
+      this.cooldownTimeoutId = null;
+    }
+
     this.clearBuffers();
 
     // Reset TTS mute window so wake listener starts without delay
+    this.isTutorSpeaking = false;
     this.ttsMutedUntil = 0;
 
     this.setState(
@@ -2902,9 +2918,16 @@ export class VoiceTutorManager {
         TutorState.RETURN_TO_SLEEP
       ) {
 
+        this.ttsMutedUntil = 0;
         this.setState(
           TutorState.SLEEPING
         );
+
+        // Always re-arm browser SpeechRecognition when returning to SLEEPING
+        // so subsequent wake calls ("Hey ARIA") work reliably after resuming.
+        if (!this.isTutorSpeaking) {
+          this.restartSpeechRecognition(true);
+        }
 
 
         if (

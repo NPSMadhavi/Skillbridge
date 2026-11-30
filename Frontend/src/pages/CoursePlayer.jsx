@@ -1412,9 +1412,13 @@ const CoursePlayer = ({
       }
       setIsAriaSpeaking(false);
       isAriaSpeakingRef.current = false;
-      voiceManagerRef.current?.setTutorSpeaking(false);
       const vm = voiceManagerRef.current;
+      vm?.setTutorSpeaking(false);
       if (vm) {
+        if (vm.cooldownTimeoutId) {
+          clearTimeout(vm.cooldownTimeoutId);
+          vm.cooldownTimeoutId = null;
+        }
         vm.ttsMutedUntil = 0;
         vm.setState(TutorState.ACTIVE_LISTENING);
         vm.resetFollowUpTimeout();
@@ -1745,7 +1749,6 @@ const CoursePlayer = ({
             speakAriaAnswer(resumePhrase, () => {
               resumeLectureFromExactPosition()
               setInteractionPhase('TEACHING')
-              voiceManagerRef.current?.returnToSleep()
             })
           }, 400)
         } else {
