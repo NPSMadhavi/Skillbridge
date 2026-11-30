@@ -2139,9 +2139,11 @@ const CoursePlayer = ({
             setExplanationError(true);
             setLoadingExplanation(false);
 
-            const fallbackText = requestLang === 'en'
-              ? (activeLesson?.explanations?.en || activeLesson?.explanation || '')
-              : (activeLesson?.explanations?.[requestLang] || '');
+            const fallbackText = activeLesson?.isAiTaught === true
+              ? (requestLang === 'en'
+                ? (activeLesson?.explanations?.en || activeLesson?.explanation || '')
+                : (activeLesson?.explanations?.[requestLang] || ''))
+              : '';
             if (fallbackText && fallbackText.length > 20 && (requestLang === 'en' || textMatchesLanguage(fallbackText, requestLang))) {
               setExplanation(fallbackText);
               setPipelineState('READY');
@@ -2432,8 +2434,9 @@ const CoursePlayer = ({
         ? course.curriculumData.slides
         : (course?.curriculum?.slides || []));
     const targetSlide = slidesList.find(s => (s.slideNumber || s.sourceSlide) === targetPageNum);
-    const preCachedSlideExp = targetSlide?.explanations?.[selectedLanguageCode] ||
-      (selectedLanguageCode === 'en' ? targetSlide?.explanation : null);
+    const preCachedSlideExp = targetSlide?.isAiTaught === true
+      ? (targetSlide?.explanations?.[selectedLanguageCode] || (selectedLanguageCode === 'en' ? targetSlide?.explanation : null))
+      : null;
 
     if (preCachedSlideExp && typeof preCachedSlideExp === 'string' && preCachedSlideExp.length > 20) {
       lessonExplanationClientCache.set(cacheKey, preCachedSlideExp);

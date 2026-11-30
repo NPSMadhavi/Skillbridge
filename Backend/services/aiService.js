@@ -615,7 +615,8 @@ Deliver your instructional lecture for this slide.`;
           spoken_explanation: spoken,
           key_points: keyPoints,
           safety_warnings: safetyWarnings,
-          suggested_next_transition: parsed.suggested_next_transition || 'Let us proceed to the next section.'
+          suggested_next_transition: parsed.suggested_next_transition || 'Let us proceed to the next section.',
+          isAiTaught: true
         };
       }
     } catch (err) {
@@ -653,7 +654,8 @@ Deliver your instructional lecture for this slide.`;
       spoken_explanation: spokenText,
       key_points: keyPoints,
       safety_warnings: [],
-      suggested_next_transition: `Proceed to slide ${pageNum + 1} when ready.`
+      suggested_next_transition: `Proceed to slide ${pageNum + 1} when ready.`,
+      isAiTaught: false
     };
   }
 
