@@ -1505,20 +1505,14 @@ const CoursePlayer = ({
     if (!text) return false
     if (voiceManagerRef.current?.isTranscriptSelfEcho?.(text)) return true
 
-    // NEVER drop genuine student questions that contain interrogatives or question marks
-    const isExplicitQuestion = /\b(what|why|how|when|where|who|which|can|could|would|should|is|are|do|does|did|tell|explain|clarify|mean|help|define|elaborate)\b/i.test(text)
-      || text.includes('?')
-      || /(?:什么是|为什么|怎么|如何|请问|apa|mengapa|bagaimana|bila|என்ன|ஏன்|எப்படி|কী|কেন|কিভাবে|ఎందుకు|ఏమిటి|ఎలా|क्या|क्यों|कैसे)/iu.test(text);
-    if (isExplicitQuestion) return false
-
     const captured = String(text).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
-    const capturedWords = captured.split(/\s+/).filter(w => w.length > 3)
-    if (capturedWords.length < 5) return false
+    const capturedWords = captured.split(/\s+/).filter(w => w.length > 2)
+    if (capturedWords.length < 4) return false
 
     const candidates = []
     const sentences = sentencesRef.current || []
     const idx = currentSentenceIdxRef.current || 0
-    for (let i = Math.max(0, idx - 1); i <= Math.min(sentences.length - 1, idx + 1); i++) {
+    for (let i = Math.max(0, idx - 2); i <= Math.min(sentences.length - 1, idx + 1); i++) {
       if (sentences[i]) candidates.push(sentences[i])
     }
     for (const msg of (chatMessagesRef.current || []).slice(-4)) {
@@ -1527,12 +1521,13 @@ const CoursePlayer = ({
 
     for (const candidate of candidates) {
       const n = String(candidate).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
-      if (!n || n.length < 25) continue
-      const sourceWords = n.split(/\s+/).filter(w => w.length > 3)
-      if (sourceWords.length < 5) continue
+      if (!n || n.length < 20) continue
+      const sourceWords = n.split(/\s+/).filter(w => w.length > 2)
+      if (sourceWords.length < 4) continue
       const sourceSet = new Set(sourceWords)
-      const overlap = capturedWords.filter(w => sourceSet.has(w)).length / capturedWords.length
-      if (overlap >= 0.88 && n.includes(captured)) return true
+      const matchCount = capturedWords.filter(w => sourceSet.has(w)).length
+      const overlap = matchCount / capturedWords.length
+      if (matchCount >= 4 && overlap >= 0.6) return true
     }
     return false
   }
@@ -1545,6 +1540,11 @@ const CoursePlayer = ({
     }
 
     if (isLectureEcho(rawSpeech)) {
+      return
+    }
+
+    // Never accept non-wake-word voice transcripts while the course lecture is actively playing
+    if (playingRef.current && !containsWakeWord(rawSpeech, aiWakeWord, aiTutorName)) {
       return
     }
 

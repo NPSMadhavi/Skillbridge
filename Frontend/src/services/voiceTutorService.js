@@ -866,6 +866,14 @@ export class VoiceTutorManager {
       `Course lecture playing: ${this.isLecturePlaying}`
     );
 
+    if (
+      this.isLecturePlaying &&
+      !this.isTutorSpeaking &&
+      (this.state === TutorState.ACTIVE_LISTENING || this.state === TutorState.FOLLOW_UP_LISTENING)
+    ) {
+      this.setState(TutorState.SLEEPING);
+    }
+
 
     /*
      * IMPORTANT:
