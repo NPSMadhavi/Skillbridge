@@ -73,14 +73,14 @@ const app = express();
 // PORT & PASSENGER CONFIGURATION
 // ============================================================
 // Detect Phusion Passenger (Plesk/cPanel/Passenger Standalone)
-if (typeof PhusionPassenger !== 'undefined') {
+const isPassenger = typeof PhusionPassenger !== 'undefined';
+if (isPassenger) {
   PhusionPassenger.configure({ autoInstall: false });
 }
 
-// In Plesk Phusion Passenger, process.env.PORT is dynamically assigned by Passenger.
-// If process.env.PORT is not set and PhusionPassenger is detected, listen on 'passenger'.
-// Otherwise fall back to local development port 5000.
-const PORT = process.env.PORT || (typeof PhusionPassenger !== 'undefined' ? 'passenger' : 5000);
+// In Plesk Phusion Passenger, always listen on 'passenger' even if .env defines PORT=5000.
+// Otherwise fall back to process.env.PORT or local development port 5000.
+const PORT = isPassenger ? 'passenger' : (process.env.PORT || 5000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Get current directory
