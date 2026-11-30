@@ -504,9 +504,7 @@ export const tenantService = {
         companyName: finalCompanyName,
         slug: finalSlug,
         password: finalPassword,
-        loginUrl: process.env.APP_FRONTEND_URL
-          ? `${process.env.APP_FRONTEND_URL}/admin/login`
-          : 'http://localhost:5173/admin/login'
+        loginUrl: `${(process.env.APP_FRONTEND_URL || process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? 'https://brutallyhired.com' : 'http://localhost:5173')).replace(/\/+$/, '')}/admin/login`
       });
       emailStatus = {
         sent: emailResult.success,

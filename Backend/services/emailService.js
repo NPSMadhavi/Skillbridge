@@ -69,7 +69,7 @@ export async function sendCompanyAdminCredentials({
   companyName,
   slug,
   password,
-  loginUrl = 'http://localhost:5173/admin/login'
+  loginUrl = `${(process.env.APP_FRONTEND_URL || process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? 'https://brutallyhired.com' : 'http://localhost:5173')).replace(/\/+$/, '')}/admin/login`
 }) {
   try {
     const mailTransporter = await getTransporter();
