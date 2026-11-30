@@ -1818,83 +1818,97 @@ const CoursePlayer = ({
       wakeWord: aiWakeWord,
       onWakeWordDetected: onWake,
       onAudioCaptured: async (audioBlob, context = {}) => {
-        if (!isMountedRef.current || isTranscribingRef.current) return
-        isTranscribingRef.current = true
-        try {
-          const isWakeDetection = context.isWakeDetection || manager.state === TutorState.SLEEPING
-          const res = await api.transcribeSpeech(audioBlob, selectedLanguageCode)
-          if (!isMountedRef.current || voiceManagerRef.current !== manager || isAnsweringRef.current) return;
-          const transcription = (res?.text || '').trim()
+        if (!isMountedRef.current) return
+        if (isTranscribingRef.current) {
+          // Never drop a potential wake/question capture while an earlier chunk is still transcribing
+          manager._pendingAudioCapture = { audioBlob, context }
+          return
+        }
+        const runCapture = async (blob, ctx) => {
+          isTranscribingRef.current = true
+          try {
+            const isWakeDetection = ctx.isWakeDetection || manager.state === TutorState.SLEEPING
+            const res = await api.transcribeSpeech(blob, selectedLanguageCode)
+            if (!isMountedRef.current || voiceManagerRef.current !== manager || isAnsweringRef.current) return;
+            const transcription = (res?.text || '').trim()
 
-          if (!transcription || isNoiseOrHallucination(transcription) || transcription.length < 3) {
-            const recordedState = context.state
-            // After wake, empty Whisper must NOT sleep — keep listening for the question
-            if (
-              recordedState === TutorState.ACTIVE_LISTENING ||
-              recordedState === TutorState.FOLLOW_UP_LISTENING ||
-              manager.state === TutorState.ACTIVE_LISTENING ||
-              manager.state === TutorState.FOLLOW_UP_LISTENING ||
-              manager.state === TutorState.PROCESSING
-            ) {
-              if (!isWakeDetection && recordedState !== TutorState.SLEEPING) {
+            if (!transcription || isNoiseOrHallucination(transcription) || transcription.length < 3) {
+              const recordedState = ctx.state
+              // After wake, empty Whisper must NOT sleep — keep listening for the question
+              if (
+                recordedState === TutorState.ACTIVE_LISTENING ||
+                recordedState === TutorState.FOLLOW_UP_LISTENING ||
+                manager.state === TutorState.ACTIVE_LISTENING ||
+                manager.state === TutorState.FOLLOW_UP_LISTENING ||
+                manager.state === TutorState.PROCESSING
+              ) {
+                if (!isWakeDetection && recordedState !== TutorState.SLEEPING) {
+                  manager.setState(TutorState.ACTIVE_LISTENING)
+                  manager.resetFollowUpTimeout()
+                  setVoiceStatusText(`👂 Still listening… ask your question (or say "${aiWakeWord}")`)
+                  return
+                }
+              }
+              if (isWakeDetection || manager.state === TutorState.SLEEPING) {
+                if (manager.state !== TutorState.SLEEPING) manager.returnToSleep()
+              }
+              return
+            }
+
+            if (containsWakeWord(transcription, aiWakeWord, aiTutorName)) {
+              manager._pendingAudioCapture = null
+              onWake(transcription)
+              return
+            }
+
+            if (playingRef.current || isAriaSpeakingRef.current || isLectureEcho(transcription)) {
+              if (manager.state === TutorState.PROCESSING) {
+                manager.returnToSleep()
+              }
+              return
+            }
+
+            if (isWakeDetection) {
+              if (manager.state === TutorState.PROCESSING) manager.returnToSleep()
+              return
+            }
+
+            // Final noise gate before LLM — reject ambient Whisper loops or dangling fragments
+            if (isNoiseOrHallucination(transcription)) {
+              if (manager.state === TutorState.PROCESSING) manager.returnToSleep()
+              return
+            }
+
+            if (isDanglingFragment(transcription)) {
+              if (
+                manager.state === TutorState.PROCESSING ||
+                manager.state === TutorState.ACTIVE_LISTENING ||
+                manager.state === TutorState.FOLLOW_UP_LISTENING
+              ) {
                 manager.setState(TutorState.ACTIVE_LISTENING)
                 manager.resetFollowUpTimeout()
-                setVoiceStatusText(`👂 Still listening… ask your question (or say "${aiWakeWord}")`)
-                return
+                setVoiceStatusText('👂 Still listening… please continue your question')
               }
+              return
             }
-            if (isWakeDetection || manager.state === TutorState.SLEEPING) {
-              if (manager.state !== TutorState.SLEEPING) manager.returnToSleep()
-            }
-            return
-          }
 
-          if (containsWakeWord(transcription, aiWakeWord, aiTutorName)) {
-            onWake(transcription)
-            return
-          }
-
-          if (playingRef.current || isAriaSpeakingRef.current || isLectureEcho(transcription)) {
-            if (manager.state === TutorState.PROCESSING) {
+            handleVoiceQuestion(transcription)
+          } catch (err) {
+            console.warn('[VOICE] Voice transcription notice:', err?.message || err)
+            if (manager.state !== TutorState.SLEEPING) {
               manager.returnToSleep()
             }
-            return
-          }
-
-          if (isWakeDetection) {
-            if (manager.state === TutorState.PROCESSING) manager.returnToSleep()
-            return
-          }
-
-          // Final noise gate before LLM — reject ambient Whisper loops or dangling fragments
-          if (isNoiseOrHallucination(transcription)) {
-            if (manager.state === TutorState.PROCESSING) manager.returnToSleep()
-            return
-          }
-
-          if (isDanglingFragment(transcription)) {
-            if (
-              manager.state === TutorState.PROCESSING ||
-              manager.state === TutorState.ACTIVE_LISTENING ||
-              manager.state === TutorState.FOLLOW_UP_LISTENING
-            ) {
-              manager.setState(TutorState.ACTIVE_LISTENING)
-              manager.resetFollowUpTimeout()
-              setVoiceStatusText('👂 Still listening… please continue your question')
+            setVoiceStatusText(`😴 Sleeping • Say "${aiWakeWord}" to wake`)
+          } finally {
+            isTranscribingRef.current = false
+            const next = manager._pendingAudioCapture
+            if (next && isMountedRef.current && voiceManagerRef.current === manager && !isAnsweringRef.current) {
+              manager._pendingAudioCapture = null
+              runCapture(next.audioBlob, next.context)
             }
-            return
           }
-
-          handleVoiceQuestion(transcription)
-        } catch (err) {
-          console.warn('[VOICE] Voice transcription notice:', err?.message || err)
-          if (manager.state !== TutorState.SLEEPING) {
-            manager.returnToSleep()
-          }
-          setVoiceStatusText(`😴 Sleeping • Say "${aiWakeWord}" to wake`)
-        } finally {
-          isTranscribingRef.current = false
         }
+        await runCapture(audioBlob, context)
       },
       onQuestionReady: (questionText) => {
         if (!isMountedRef.current) return;

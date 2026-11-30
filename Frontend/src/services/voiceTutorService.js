@@ -1767,7 +1767,8 @@ export class VoiceTutorManager {
               this.consecutiveRecognitionErrors = (this.consecutiveRecognitionErrors || 0) + 1;
               const backoffMs = Math.min(15000, 1000 * Math.pow(2, this.consecutiveRecognitionErrors - 1));
               if (event.error === 'network' && this.consecutiveRecognitionErrors >= 3) {
-                this.onStatusChange?.('Speech recognition network unavailable — use text chat or retry voice.');
+                this.onStatusChange?.('Speech recognition network unavailable — using voice fallback.');
+                this.scheduleRestart(30000);
                 return;
               }
               this.scheduleRestart(backoffMs);
@@ -2140,9 +2141,9 @@ export class VoiceTutorManager {
       this.state === TutorState.ARIA_SPEAKING ||
       this.state === TutorState.PROCESSING
     ) {
-      // If we are in PROCESSING, but tutor is not actively speaking, and a wake word is heard, recover immediately!
+      // If we are in PROCESSING or WAKE_DETECTED, but tutor is not actively speaking, and a wake word is heard, recover immediately!
       if (
-        this.state === TutorState.PROCESSING &&
+        (this.state === TutorState.PROCESSING || this.state === TutorState.WAKE_DETECTED) &&
         !this.isTutorSpeaking &&
         Date.now() >= this.ttsMutedUntil &&
         containsWakeWord(text, this.wakeWord, this.aiName)
