@@ -13,7 +13,10 @@ export function NewCompanyModal({
   onSubmit,
   newCompany,
   setNewCompany,
+  onCompanyNameChange,
   onAutoGenerateSlug,
+  setSlugManual,
+  slugStatus,
   creating,
   createError,
   createdResult,
@@ -164,139 +167,162 @@ export function NewCompanyModal({
           </div>
         ) : (
           <form onSubmit={onSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
               {createError && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
                   {createError}
                 </div>
               )}
 
-              {/* Section 1: Company & Database Setup */}
-              <div className="bg-slate-50/80 border border-slate-200 p-4 rounded-2xl space-y-3.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#0e2246] flex items-center space-x-1.5">
-                  <span>1. Company & Database Identification</span>
+              {/* Section 1: Company Details */}
+              <div className="space-y-4">
+                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
+                  Company Details
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Company Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Acme Logistics"
+                      value={newCompany.companyName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (onCompanyNameChange) {
+                          onCompanyNameChange(val);
+                        } else {
+                          setNewCompany((prev) => ({
+                            ...prev,
+                            companyName: val
+                          }));
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Department <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Operations"
+                      value={newCompany.department}
+                      onChange={(e) =>
+                        setNewCompany((prev) => ({ ...prev, department: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Company Name <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter company / organization name"
-                    value={newCompany.companyName}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setNewCompany((prev) => ({
-                        ...prev,
-                        companyName: val
-                      }));
-                    }}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100"
-                  />
-                </div>
-
-                {/* Slug input with Auto-generate button */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Slug / Company Code <span className="text-slate-400 font-normal">(Auto-generated if blank)</span>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Company Slug
                     </label>
                     <button
                       type="button"
                       onClick={onAutoGenerateSlug}
-                      className="text-[11px] font-semibold text-[#f06400] hover:text-[#e05800] flex items-center space-x-1 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-2.5 py-0.5 rounded-lg cursor-pointer transition-colors"
+                      className="text-[11px] font-semibold text-[#f06400] hover:text-[#d95800] cursor-pointer transition-colors"
                     >
-                      <span>⚡</span>
-                      <span>Auto Generate</span>
+                      Auto Generate
                     </button>
                   </div>
                   <input
                     type="text"
-                    placeholder="company_code (leave blank or click Auto Generate)"
+                    placeholder="company_code"
                     value={newCompany.slug}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const cleaned = e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+                      if (setSlugManual) setSlugManual(cleaned.length > 0);
                       setNewCompany((prev) => ({
                         ...prev,
-                        slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '')
-                      }))
-                    }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-semibold text-blue-700 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100"
+                        slug: cleaned
+                      }));
+                    }}
+                    className={`w-full px-3 py-2 bg-white border rounded-lg text-xs font-mono font-semibold placeholder-slate-400 focus:outline-none focus:ring-2 ${
+                      slugStatus?.available === false
+                        ? 'border-red-400 text-red-700 focus:border-red-500 focus:ring-red-100'
+                        : slugStatus?.available === true
+                          ? 'border-emerald-400 text-slate-900 focus:border-emerald-500 focus:ring-emerald-100'
+                          : 'border-slate-300 text-slate-900 focus:border-[#0e2246] focus:ring-blue-100'
+                    }`}
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Department <span className="text-slate-400 font-normal">(Optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Operations / Safety"
-                    value={newCompany.department}
-                    onChange={(e) =>
-                      setNewCompany((prev) => ({ ...prev, department: e.target.value }))
-                    }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100"
-                  />
+                  {slugStatus?.message && (
+                    <p
+                      className={`mt-1 text-[11px] font-medium ${
+                        slugStatus.available === false
+                          ? 'text-red-600'
+                          : slugStatus.available === true
+                            ? 'text-emerald-600'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {slugStatus.available === true ? '✓ ' : ''}
+                      {slugStatus.message}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              {/* Section 2: Administrator Contact Details */}
-              <div className="bg-slate-50/80 border border-slate-200 p-4 rounded-2xl space-y-3.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-[#0e2246] flex items-center space-x-1.5">
-                  <span>2. Primary Administrator Profile</span>
-                </div>
+              {/* Section 2: Primary Administrator */}
+              <div className="border-t border-slate-200 pt-5 space-y-4">
+                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
+                  Primary Administrator
+                </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
                       Full Name <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder="Administrator full name"
+                      placeholder="Full name"
                       value={newCompany.fullName}
                       onChange={(e) =>
                         setNewCompany((prev) => ({ ...prev, fullName: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      NRIC / FIN Number <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        maxLength={9}
-                        placeholder="e.g. S1234567A"
-                        value={newCompany.nricFin}
-                        onChange={(e) =>
-                          setNewCompany((prev) => ({
-                            ...prev,
-                            nricFin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9)
-                          }))
-                        }
-                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100 tracking-wider"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between mt-1 text-[11px]">
-                      <span className="text-slate-500">Fixed 9 characters (S, T, F, G, M + 7 digits + letter)</span>
-                      <span className={`font-mono ${(newCompany.nricFin || '').length === 9 ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>
-                        {(newCompany.nricFin || '').length}/9 chars
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700">
+                        NRIC / FIN <span className="text-red-500">*</span>
+                      </label>
+                      <span className={`text-[11px] font-mono ${(newCompany.nricFin || '').length === 9 ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>
+                        {(newCompany.nricFin || '').length}/9
                       </span>
                     </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={9}
+                      placeholder="S1234567A"
+                      value={newCompany.nricFin}
+                      onChange={(e) =>
+                        setNewCompany((prev) => ({
+                          ...prev,
+                          nricFin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9)
+                        }))
+                      }
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100 tracking-wider"
+                    />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
                       Email Address <span className="text-red-500">*</span>
                     </label>
                     <input
@@ -307,17 +333,14 @@ export function NewCompanyModal({
                       onChange={(e) =>
                         setNewCompany((prev) => ({ ...prev, email: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Phone Number <span className="text-red-500">*</span>
-                      </label>
-                      <span className="text-[11px] text-blue-600 font-medium">Select country to set code</span>
-                    </div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Phone Number <span className="text-red-500">*</span>
+                    </label>
                     <PhoneInputWithCountry
                       value={newCompany.phone}
                       onChange={(val) => setNewCompany((prev) => ({ ...prev, phone: val }))}
@@ -325,31 +348,22 @@ export function NewCompanyModal({
                       onCountryChange={(cntry) => setNewCompany((prev) => ({ ...prev, country: cntry }))}
                       required
                     />
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Click the flag button to choose your country dial code (e.g. +65, +91).
-                    </p>
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Initial Admin Password <span className="text-slate-400 font-normal">(Optional)</span>
-                    </label>
-                    <span className="text-[11px] text-emerald-600 font-medium">✉️ Will be sent to admin email</span>
-                  </div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Initial Password <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
                   <input
                     type="text"
-                    placeholder="Leave blank to auto-generate secure password & email to admin"
+                    placeholder="Auto-generated and emailed if left blank"
                     value={newCompany.adminPassword}
                     onChange={(e) =>
                       setNewCompany((prev) => ({ ...prev, adminPassword: e.target.value }))
                     }
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100 font-mono"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100 font-mono"
                   />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    If left blank, a secure password will be generated and automatically emailed to the admin.
-                  </p>
                 </div>
               </div>
             </div>

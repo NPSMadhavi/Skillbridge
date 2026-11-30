@@ -565,7 +565,7 @@ const CoursePlayer = ({
   // Universal Document Viewer States (PowerPoint / PDF Slides)
   const [currentPageNum, setCurrentPageNum] = useState(1)
   const [zoomLevel, setZoomLevel] = useState(1)
-  const [fitToWidth, setFitToWidth] = useState(true)
+  const [fitToWidth, setFitToWidth] = useState(false)
   const [slideImageLoadError, setSlideImageLoadError] = useState(false)
   const [tutorGuidance, setTutorGuidance] = useState({
     keyPoints: [],
@@ -605,6 +605,8 @@ const CoursePlayer = ({
 
   // Centralized Voice Tutor & Always-On Hands-Free states
   const [tutorVoiceState, setTutorVoiceState] = useState(TutorState.IDLE)
+  const [interactionPhase, setInteractionPhase] = useState('IDLE') // IDLE | TEACHING | INTERRUPTED | LISTENING | TRANSCRIBING | THINKING | ANSWERING | RESUMING | COMPLETED
+  const chatAbortControllerRef = useRef(null)
   const [recording, setRecording] = useState(false)
   const [mediaRecorder, setMediaRecorder] = useState(null)
   const [handsFreeVoice, setHandsFreeVoice] = useState(true)
@@ -1305,6 +1307,12 @@ const CoursePlayer = ({
   };
 
   const interruptLectureAndWake = (question = null) => {
+    setInteractionPhase('INTERRUPTED');
+    // Abort any previous in-flight Q&A request so outdated answers never play after re-interruption
+    if (chatAbortControllerRef.current) {
+      try { chatAbortControllerRef.current.abort(); } catch (_) {}
+      chatAbortControllerRef.current = null;
+    }
 
     // ==========================================================
     // 1. SAVE COURSE POSITION + STOP COURSE
@@ -1686,6 +1694,13 @@ const CoursePlayer = ({
     setVoiceStatusText(`✨ Question: "${cleanQuestion}"`)
     setChatMessages((prev) => [...prev, { sender: 'user', text: cleanQuestion }])
     setChatLoading(true)
+    setInteractionPhase('THINKING')
+
+    if (chatAbortControllerRef.current) {
+      try { chatAbortControllerRef.current.abort(); } catch (_) {}
+    }
+    const qAbortController = new AbortController();
+    chatAbortControllerRef.current = qAbortController;
 
     try {
       const historyToSend = (chatMessagesRef.current || []).slice(-8)
@@ -1693,38 +1708,48 @@ const CoursePlayer = ({
       const chatRes = await api.chatWithTutor(courseIdToUse, {
         message: cleanQuestion,
         courseTitle: course?.title || 'Safety & Operations Course',
+        moduleTitle: activeLessonRef.current?.moduleTitle || activeLessonRef.current?.chapterTitle || '',
         lessonId: activeLessonRef.current?.id,
         lessonTitle: activeLessonRef.current?.title,
+        slideNumber: currentPageNum,
+        slideContent: currentDocPage?.text || '',
+        previousExplanation: explanation || '',
         currentConcept: currentConceptText,
         language: selectedLanguageCode,
         conversationId: `conv_${courseIdToUse}`,
         conversationHistory: historyToSend,
         aiName: aiTutorName
-      })
-      if (!isMountedRef.current) {
+      }, qAbortController.signal)
+      if (!isMountedRef.current || qAbortController.signal.aborted) {
         clearTimeout(answeringWatchdog);
         return;
       }
       const ariaAnswer = chatRes.text || chatRes.reply || "I'm ready to help with your course questions!"
       setChatMessages((prev) => [...prev, { sender: 'aria', text: ariaAnswer }])
       setVoiceStatusText(`🎓 ${aiTutorName} is explaining...`)
+      setInteractionPhase('ANSWERING')
 
       voiceManagerRef.current?.setState(TutorState.ARIA_SPEAKING)
 
       // Speak ARIA answer with 100% microphone suppression and echo recording
       speakAriaAnswer(ariaAnswer, () => {
         clearTimeout(answeringWatchdog);
+        if (qAbortController.signal.aborted) return;
         isAnsweringRef.current = false
         if (wasLecturePlayingRef.current) {
+          setInteractionPhase('RESUMING')
           const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en
           setVoiceStatusText(`▶️ ${resumePhrase}`)
           setTimeout(() => {
+            if (qAbortController.signal.aborted) return;
             speakAriaAnswer(resumePhrase, () => {
               resumeLectureFromExactPosition()
+              setInteractionPhase('TEACHING')
               voiceManagerRef.current?.returnToSleep()
             })
           }, 400)
         } else {
+          setInteractionPhase('LISTENING')
           // Lecture was paused or idle: transition to follow-up listening so student can ask another question!
           const vm = voiceManagerRef.current;
           if (vm) {
@@ -1740,6 +1765,9 @@ const CoursePlayer = ({
       })
     } catch (err) {
       clearTimeout(answeringWatchdog);
+      if (err?.name === 'AbortError' || qAbortController.signal.aborted) {
+        return;
+      }
       console.error('[VOICE] ARIA AI Tutor chat error:', err)
       setChatMessages((prev) => [...prev, { sender: 'aria', text: `⚠️ ${err.message || 'The AI tutor is temporarily unavailable. Please try again in a moment.'}` }])
       isAnsweringRef.current = false
@@ -2013,9 +2041,10 @@ const CoursePlayer = ({
       // 1. Check in-memory instant client cache
       const memoryCached = lessonExplanationClientCache.get(cacheKey);
 
-      // 2. Check if already present on activeLesson from course payload
-      const propCached = activeLesson.explanations?.[langCode] ||
-        (langCode === 'en' ? activeLesson.explanation : null);
+      // 2. Check if already present on activeLesson from course payload (ONLY if AI-taught, never raw slide bullets)
+      const propCached = activeLesson.isAiTaught === true
+        ? (activeLesson.explanations?.[langCode] || (langCode === 'en' ? activeLesson.explanation : null))
+        : null;
 
       const candidateScript = memoryCached || (typeof propCached === 'string' && propCached.length > 30 ? propCached : null);
       const immediateScript = (candidateScript && textMatchesLanguage(candidateScript, langCode))
@@ -3659,7 +3688,7 @@ const CoursePlayer = ({
                     {!slideImageLoadError && (currentDocPage?.image || (activeVisual && (activeVisual.dataUrl || activeVisual.url))) ? (
                       <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
                         <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950/80 shadow-lg relative group flex flex-col">
-                          <div className={`relative flex-1 min-h-0 flex bg-black/60 overflow-auto no-scrollbar ${fitToWidth ? 'items-start justify-center p-1 sm:p-2' : 'items-center justify-center p-2'}`}>
+                          <div className={`relative flex-1 min-h-0 flex bg-black/60 ${zoomLevel > 1 || fitToWidth ? 'overflow-auto no-scrollbar items-start justify-center p-1 sm:p-2' : 'overflow-hidden items-center justify-center p-1 sm:p-2'}`}>
                             <img
                               src={currentDocPage?.image || activeVisual?.dataUrl || activeVisual?.url}
                               alt={currentDocPage?.title || activeVisual?.descr || 'Presentation Slide'}
@@ -3677,12 +3706,6 @@ const CoursePlayer = ({
                               onClick={() => setEnlargedVisual({ dataUrl: currentDocPage?.image || activeVisual?.dataUrl || activeVisual?.url, name: currentDocPage?.title || activeVisual?.name })}
                               title="Click to view full-resolution presentation slide"
                             />
-                          </div>
-                          <div className="shrink-0 px-3 py-1.5 bg-slate-900/95 border-t border-slate-800 flex items-center justify-between gap-2 text-[10px]">
-                            <span className="font-bold text-[#ff8c21] flex items-center gap-1.5 truncate">
-                              <span>Slide {currentPageNum} of {totalPages}</span>
-                              <span className="text-slate-300 font-medium truncate">• {cleanUnsupportedWords(currentDocPage?.title || activeLesson?.title)}</span>
-                            </span>
                           </div>
                         </div>
                       </div>
@@ -3760,22 +3783,6 @@ const CoursePlayer = ({
                       </div>
                     )}
 
-                    {/* Safety Warnings Banner (when Qwen identifies safety caveats) */}
-                    {tutorGuidance.safetyWarnings && tutorGuidance.safetyWarnings.length > 0 && (
-                      <div className="mt-1.5 p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2 shrink-0 animate-fadeIn">
-                        <span className="text-base shrink-0 leading-none">⚠️</span>
-                        <div className="min-w-0 flex-1">
-                          <span className="font-bold uppercase tracking-wider text-[10px] text-amber-400 block">
-                            Operational Safety Notice:
-                          </span>
-                          <ul className="list-disc list-inside mt-0.5 space-y-0.5 text-[11px] text-amber-100">
-                            {tutorGuidance.safetyWarnings.map((warning, wIdx) => (
-                              <li key={wIdx} className="truncate">{warning}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
 

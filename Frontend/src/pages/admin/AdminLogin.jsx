@@ -300,7 +300,7 @@ export default function AdminLogin() {
   };
 
   return (
-    <main className="min-h-screen w-full bg-[#f8fafc] flex flex-col items-center justify-center px-4 py-8 font-sans">
+    <main className="skillbridge-login min-h-screen w-full bg-[#f8fafc] flex flex-col items-center justify-center px-4 py-8 font-sans">
       <div className="w-full max-w-[420px] flex flex-col items-center">
         {/* Brand Logo */}
         <header className="mb-7 flex flex-col items-center text-center">

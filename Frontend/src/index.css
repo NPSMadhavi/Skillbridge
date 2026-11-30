@@ -279,3 +279,21 @@
   box-shadow: 0 0 26px rgba(245, 130, 32, 0.45), inset 0 0 14px rgba(245, 130, 32, 0.2);
 }
 
+
+/* Echo the arch in the SkillBridge wordmark around the sign-in panel. */
+main.skillbridge-login {
+  background-color: #f5f8fc;
+  background-image:
+    radial-gradient(ellipse at center, #f8fafc 5%, transparent 64%),
+    repeating-radial-gradient(ellipse at 0% 100%, transparent 0 39px, rgb(39 81 127 / 9%) 40px, transparent 42px 64px),
+    radial-gradient(ellipse at 100% 0%, #ffe6ce, transparent 52%),
+    linear-gradient(130deg, #e6eff9, #f7f9fc 54%, #edf3fa);
+}
+.skillbridge-login section {
+  border-color: #dce5ee;
+  box-shadow: 0 18px 60px -24px rgb(20 49 85 / 32%);
+}
+.skillbridge-login :is(button, a):focus-visible {
+  outline: 3px solid #22649a;
+  outline-offset: 3px;
+}

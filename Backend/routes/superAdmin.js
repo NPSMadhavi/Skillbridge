@@ -13,6 +13,7 @@ router.post('/auth/login', authRateLimiter, authCtrl.login);
 router.use(requireSuperAdmin);
 
 router.get('/auth/me', authCtrl.me);
+router.get('/check-slug', companyCtrl.checkSlug);
 router.get('/companies', companyCtrl.listCompanies);
 router.post('/companies', companyCtrl.createCompany);
 router.get('/companies/:id', companyCtrl.getCompany);

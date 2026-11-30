@@ -95,31 +95,71 @@ export class InteractiveCourseService {
       language = 'en',
       aiTutorName = 'ARIA',
       previousConcept = '',
+      nextConcept = '',
+      slideContext = null,
       targetWpm = 135
     } = options;
 
     const langInfo = resolveLanguageInfo(language);
     const { cleanedText } = this.cleanAndHealContent(sourceContent);
-    const effectiveSource = (cleanedText || stripSlidePlaceholders(sourceContent)).slice(0, 2500);
+    const effectiveSource = (cleanedText || stripSlidePlaceholders(sourceContent)).slice(0, 2800);
+
+    // Build structured slide understanding block (headings, tables, visuals/diagrams, speaker notes)
+    const contextSections = [];
+    if (slideContext) {
+      if (Array.isArray(slideContext.headings) && slideContext.headings.length > 0) {
+        contextSections.push(`Slide Headings: ${slideContext.headings.join(' | ')}`);
+      }
+      if (Array.isArray(slideContext.tables) && slideContext.tables.length > 0) {
+        contextSections.push(`Tables / Charts Data:\n${slideContext.tables.slice(0, 3).join('\n')}`);
+      }
+      if (Array.isArray(slideContext.visualDescriptions) && slideContext.visualDescriptions.length > 0) {
+        contextSections.push(`Images / Diagrams Analysis:\n${slideContext.visualDescriptions.map((v, i) => `- Visual ${i + 1}: ${v}`).join('\n')}`);
+      } else if (slideContext.hasImagesWithoutText) {
+        contextSections.push(`Images / Diagrams Notice: This slide contains visual/diagram elements whose details are unclear or unreadable from extraction. Clearly tell the student if a visual detail is unclear instead of guessing.`);
+      }
+      if (slideContext.speakerNotes) {
+        contextSections.push(`Instructor Speaker Notes: ${String(slideContext.speakerNotes).slice(0, 600)}`);
+      }
+    }
+    const richContextBlock = contextSections.length > 0 ? `\n\nADDITIONAL SLIDE CONTEXT:\n${contextSections.join('\n')}` : '';
+
+    console.log(`[AI Teaching] Lesson="${lessonTitle}" | OrigLen=${(sourceContent || '').length} | CleanedLen=${effectiveSource.length} | PrevConcept="${previousConcept || 'none'}" | NextConcept="${nextConcept || 'none'}" | Visuals=${slideContext?.visualDescriptions?.length || 0}`);
 
     const langInstruction = langInfo.code !== 'en'
-      ? `\nCRITICAL LANGUAGE REQUIREMENT: Deliver your entire teaching lecture fluently in ${langInfo.name}. Write all explanations, headings, and takeaways in ${langInfo.name} (preserving only standard acronyms like PPE or 5S where appropriate).`
+      ? `\nCRITICAL LANGUAGE REQUIREMENT: Deliver your entire teaching lecture fluently in ${langInfo.name}. Explain concepts naturally in ${langInfo.name} while preserving standard technical terminology and acronyms (such as PPE, 5S, SOP, LOTO) where appropriate.`
       : '';
 
-    const systemPrompt = `/no_think
-You are ${aiTutorName}, an experienced workplace safety and operations instructor delivering an interactive classroom lesson.
-The course is: "${courseTitle}".
-The current lesson is: "${lessonTitle}".
-${previousConcept ? `Previous lesson concept: "${previousConcept}".` : ''}${langInstruction}
+    const continuityRule = previousConcept
+      ? `Previous topic covered: "${previousConcept}". Do NOT repeat a generic greeting; connect smoothly from the previous topic.`
+      : `Do NOT use generic "Welcome to this course" announcements; begin with a natural, engaging topic introduction.`;
 
-TEACHING GUIDELINES:
-1. Teach strictly from the provided source material for "${lessonTitle}" — do NOT invent unrelated topics.
-2. Keep the lecture concise: 3 to 4 clear, natural sentences (~70–110 words total) covering the core rule, workplace reason, and key safety/operational takeaway from the source material.
-3. Warm, encouraging, conversational tone (~${targetWpm} WPM). Never output OCR tags or slide headers.
+    const transitionRule = nextConcept
+      ? `End with a natural transition leading into the next topic: "${nextConcept}".`
+      : `End with a clear, memorable closing takeaway.`;
+
+    const systemPrompt = `/no_think
+You are ${aiTutorName}, an experienced human instructor teaching students in a classroom.
+Course: "${courseTitle}"
+Current Topic: "${lessonTitle}"
+${continuityRule}
+${transitionRule}${langInstruction}
+
+TEACHING STRUCTURE & RULES:
+1. Ground 100% of facts in the provided source material and slide context — NEVER invent unsupported facts, numbers, or safety rules.
+2. NEVER read slide bullet points verbatim. Teach like a real instructor in plain, conversational language covering:
+   - Natural introduction to the topic
+   - Clear concept explanation (breaking down technical terms simply)
+   - Explanation of any images, diagrams, charts, or tables present (if a diagram/image is marked unclear or lacks detail, honestly note that instead of inventing details)
+   - Practical real-world workplace examples
+   - Why this concept matters
+   - Important points to remember
+   - Natural transition to the next topic
+3. Keep the spoken lecture cohesive, warm, and well-paced (~${targetWpm} WPM, roughly 120–180 words) with natural sentence flow. Never output OCR tags, placeholders, or metadata labels (Concept:, Topic:, Subtopic:, Source Slides:, Chunk Index:).
 
 Return clean Markdown.`;
 
-    const userPrompt = `Source material for lesson "${lessonTitle}":\n\n${effectiveSource}\n\nDeliver the concise classroom lecture in ${langInfo.name} now:`;
+    const userPrompt = `Source material for "${lessonTitle}":\n\n${effectiveSource}${richContextBlock}\n\nDeliver your classroom teaching explanation in ${langInfo.name} now:`;
 
     const lectureStart = Date.now();
     let lecture = await aiService._callLLM(systemPrompt, userPrompt, false, [], options);

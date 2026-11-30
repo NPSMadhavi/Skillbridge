@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 const NRIC_FIN_REGEX = /^[STFGMstfgm]\d{7}[A-Za-z]$/;
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
+import { validatePhoneForCountry } from '../../data/countries';
 
 // Subcomponents
 import SuperAdminSidebar from './components/SuperAdminSidebar';
@@ -40,6 +41,8 @@ export default function SuperAdminDashboard() {
     adminPassword: ''
   });
   const [createdResult, setCreatedResult] = useState(null);
+  const [slugManual, setSlugManual] = useState(false);
+  const [slugStatus, setSlugStatus] = useState({ checking: false, available: null, message: '' });
 
   // 2. VIEW / DETAILS Modal State
   const [showViewModal, setShowViewModal] = useState(false);
@@ -200,28 +203,111 @@ export default function SuperAdminDashboard() {
   };
 
   // ---------------- CREATE ----------------
-  const handleAutoGenerateSlug = () => {
-    const firstWord = newCompany.companyName
-      ? newCompany.companyName
-        .toLowerCase()
-        .trim()
-        .split(/\s+/)[0]
-        .replace(/[^a-z0-9]/g, '')
-      : 'company';
+  const buildUniqueSlug = (companyName, forceSuffix = false) => {
+    const cleanWord = String(companyName || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9\s_-]/g, '')
+      .replace(/\s+/g, '_');
+    const base = cleanWord.length >= 2 ? cleanWord.slice(0, 24) : 'company';
+    const taken = new Set(companies.map(c => String(c.code || '').toLowerCase()));
+    if (!forceSuffix && !taken.has(base)) {
+      return base;
+    }
+    for (let i = 0; i < 10; i++) {
+      const candidate = `${base.slice(0, 18)}_${Math.random().toString(36).substring(2, 6)}`;
+      if (!taken.has(candidate)) return candidate;
+    }
+    return `${base.slice(0, 16)}_${Date.now().toString(36).slice(-4)}`;
+  };
 
-    const base = firstWord && firstWord.length >= 2 ? firstWord : 'company';
-    const randomSuffix = Math.random().toString(36).substring(2, 6);
-    const generated = `${base}_${randomSuffix}`;
-    setNewCompany((prev) => ({ ...prev, slug: generated }));
+  useEffect(() => {
+    if (!showCreateModal) {
+      setSlugStatus({ checking: false, available: null, message: '' });
+      return;
+    }
+    const slug = (newCompany.slug || '').trim().toLowerCase();
+    if (!slug || slug.length < 2) {
+      setSlugStatus({ checking: false, available: null, message: '' });
+      return;
+    }
+
+    const localMatch = companies.find(c => String(c.code || '').toLowerCase() === slug);
+    if (localMatch) {
+      setSlugStatus({
+        checking: false,
+        available: false,
+        message: `Slug "${slug}" is already used${localMatch.name ? ` by "${localMatch.name}"` : ''}. Please enter a different slug or click Auto Generate.`
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setSlugStatus({ checking: true, available: null, message: 'Checking availability...' });
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.checkCompanySlug(slug);
+        if (cancelled) return;
+        if (res.available) {
+          setSlugStatus({ checking: false, available: true, message: 'Slug is available.' });
+        } else {
+          setSlugStatus({
+            checking: false,
+            available: false,
+            message: `Slug "${slug}" is already used${res.existingCompanyName ? ` by "${res.existingCompanyName}"` : ''}. Please enter a different slug or click Auto Generate.`
+          });
+        }
+      } catch (_) {
+        if (!cancelled) setSlugStatus({ checking: false, available: null, message: '' });
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showCreateModal, newCompany.slug, companies]);
+
+  const handleAutoGenerateSlug = async () => {
+    setSlugManual(false);
+    let candidate = buildUniqueSlug(newCompany.companyName, true);
+    try {
+      const check = await api.checkCompanySlug(candidate);
+      if (check && check.available === false) {
+        candidate = `${candidate}_${Date.now().toString(36).slice(-3)}`;
+      }
+    } catch (_) {}
+    setNewCompany((prev) => ({ ...prev, slug: candidate }));
+  };
+
+  const handleCompanyNameChange = (val) => {
+    setNewCompany((prev) => {
+      const next = { ...prev, companyName: val };
+      if (!slugManual) {
+        next.slug = val.trim() ? buildUniqueSlug(val, true) : '';
+      }
+      return next;
+    });
   };
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
     setCreateError(null);
 
+    if (slugStatus.available === false) {
+      setCreateError(slugStatus.message || `Slug "${newCompany.slug}" is already used.`);
+      return;
+    }
+
     const cleanFin = (newCompany.nricFin || '').trim().toUpperCase();
     if (!cleanFin || cleanFin.length !== 9 || !NRIC_FIN_REGEX.test(cleanFin)) {
       setCreateError('NRIC/FIN number must be exactly 9 characters starting with S, T, F, G, or M (e.g. S1234567A).');
+      return;
+    }
+
+    const phoneCheck = validatePhoneForCountry(newCompany.phone, newCompany.country || 'SG');
+    if (!phoneCheck.valid) {
+      setCreateError(phoneCheck.message);
       return;
     }
 
@@ -230,6 +316,7 @@ export default function SuperAdminDashboard() {
     try {
       const res = await api.createCompany(newCompany);
       setCreatedResult(res.company);
+      setSlugManual(false);
       setNewCompany({
         fullName: '',
         nricFin: '',
@@ -458,6 +545,7 @@ export default function SuperAdminDashboard() {
                 onClick={() => {
                   setCreatedResult(null);
                   setCreateError(null);
+                  setSlugManual(false);
                   setShowCreateModal(true);
                 }}
                 className="px-4 py-2.5 rounded-xl bg-[#f06400] hover:bg-[#e05800] text-white font-semibold text-xs shadow-sm shadow-orange-500/25 transition-all flex items-center space-x-2 cursor-pointer"
@@ -823,7 +911,10 @@ export default function SuperAdminDashboard() {
         onSubmit={handleCreateSubmit}
         newCompany={newCompany}
         setNewCompany={setNewCompany}
+        onCompanyNameChange={handleCompanyNameChange}
         onAutoGenerateSlug={handleAutoGenerateSlug}
+        setSlugManual={setSlugManual}
+        slugStatus={slugStatus}
         creating={creating}
         createError={createError}
         createdResult={createdResult}

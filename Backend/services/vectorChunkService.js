@@ -405,8 +405,7 @@ export class VectorChunkService {
               ? `### ${concept}\n${cleanContentText}`
               : `### ${concept}\n${summary}`;
             const sourceLang = detectDominantScript(expText);
-            const explanations = { ...(lesson.explanations || {}) };
-            explanations[sourceLang] = expText;
+            const explanations = { [sourceLang]: expText };
 
             // Compute dynamic duration from actual spoken word count
             const words = expText.split(/\s+/).filter(Boolean).length;
@@ -417,6 +416,7 @@ export class VectorChunkService {
 
             return {
               ...lesson,
+              isAiTaught: false,
               title: lesson.title === 'undefined' ? concept : lesson.title,
               sourceSlides: Array.isArray(slides) && slides.length > 0 ? slides : lesson.sourceSlides,
               duration: dynamicDuration,

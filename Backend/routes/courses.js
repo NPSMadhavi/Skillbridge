@@ -2252,12 +2252,24 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
     const isRawSlideBulletNoise = (text) => {
       if (!text || typeof text !== 'string') return true;
       const lower = text.toLowerCase();
-      return lower.includes('[visual content') ||
+      if (
+        lower.includes('[visual content') ||
         lower.includes('full slide presentation') ||
         lower.includes('natsteel natsteel') ||
         lower.includes('--- slide') ||
         lower.includes('[speaker notes') ||
-        /[=]\s*n\s*@\s*\\\s*qi/i.test(text);
+        /[=]\s*n\s*@\s*\\\s*qi/i.test(text) ||
+        /^(?:concept|topic|subtopic|semantic summary|source slides|chunk index):/im.test(text)
+      ) {
+        return true;
+      }
+      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+      const bulletOrNumLines = lines.filter(l => /^[-*•➔]\s+/.test(l) || /^\d+[.)]?\s+[A-Z]/.test(l));
+      if (lines.length >= 2 && bulletOrNumLines.length >= Math.ceil(lines.length * 0.6)) {
+        return true;
+      }
+      const words = text.trim().split(/\s+/).filter(Boolean);
+      return words.length < 35;
     };
 
     const lessons = Array.isArray(curriculum.lessons) ? curriculum.lessons : [];
@@ -2272,10 +2284,15 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
         typeof cachedExplanation === 'string' &&
         cachedExplanation.trim().length > 50 &&
         textMatchesLanguage(cachedExplanation, targetLangInfo.code) &&
-        !isRawSlideBulletNoise(cachedExplanation)
+        !isRawSlideBulletNoise(cachedExplanation) &&
+        matchingLesson.isAiTaught === true
       ) {
         const fetchDuration = Date.now() - fetchStartTime;
-        const cleanCached = cleanUnsupportedWords(stripSlidePlaceholders(cachedExplanation));
+        const cleanCached = String(cachedExplanation)
+          .split('\n')
+          .map(l => cleanUnsupportedWords(stripSlidePlaceholders(l)))
+          .filter(Boolean)
+          .join('\n');
         return res.json({
           explanation: cleanCached,
           spoken_explanation: cleanCached,
@@ -2379,7 +2396,43 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
     // Synthesize structured blackboard lesson notes using the AI Teacher Engine
     let explanation;
     let usedMockFallback = false;
+    let aiGenerationSucceeded = false;
     const sourceScript = hasCleanStored ? storedScript : synthesizeLessonFromDbChunks(effectiveLessonTitle, chunks, course.title, matchingLesson);
+
+    const allLessons = Array.isArray(course.curriculum?.lessons) ? course.curriculum.lessons : [];
+    const matchIdx = matchingLesson ? allLessons.findIndex(l => l.id === matchingLesson.id || l.title === matchingLesson.title) : -1;
+    const previousConcept = matchIdx > 0 ? (allLessons[matchIdx - 1]?.title || '') : '';
+    const nextConcept = matchIdx >= 0 && matchIdx + 1 < allLessons.length ? (allLessons[matchIdx + 1]?.title || '') : '';
+
+    // Collect full slide understanding context (headings, tables, charts, vision/OCR visual descriptions, speaker notes)
+    const curriculumSlides = Array.isArray(curriculum.slides) ? curriculum.slides : [];
+    const lessonSlideNums = Array.isArray(matchingLesson?.sourceSlides) ? matchingLesson.sourceSlides.map(Number) : [];
+    const matchedSlides = curriculumSlides.filter(s => lessonSlideNums.includes(Number(s.slideNumber || s.sourceSlide)));
+    const visualDescriptions = [];
+    let hasImagesWithoutText = false;
+    for (const v of uniqueVisuals) {
+      const desc = stripSlidePlaceholders(v.visionText || v.ocrText || v.descr || '').trim();
+      if (desc && desc.length > 10 && !isBinaryNoiseText(desc)) {
+        visualDescriptions.push(desc);
+      } else if (v.dataUrl || v.url) {
+        hasImagesWithoutText = true;
+      }
+    }
+    for (const s of matchedSlides) {
+      for (const img of (s.images || [])) {
+        const desc = stripSlidePlaceholders(img.visionText || img.ocrText || img.descr || '').trim();
+        if (desc && desc.length > 10 && !isBinaryNoiseText(desc) && !visualDescriptions.includes(desc)) {
+          visualDescriptions.push(desc);
+        }
+      }
+    }
+    const slideContext = {
+      headings: [...new Set(matchedSlides.flatMap(s => s.headings || []).filter(Boolean))],
+      tables: [...new Set(matchedSlides.flatMap(s => s.tables || []).filter(Boolean))],
+      speakerNotes: matchedSlides.map(s => s.speakerNotes).filter(Boolean).join('\n'),
+      visualDescriptions,
+      hasImagesWithoutText: hasImagesWithoutText && visualDescriptions.length === 0
+    };
 
     let lectureTimer;
     try {
@@ -2389,15 +2442,21 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
       explanation = await Promise.race([
         interactiveCourseService.generateTeacherLecture(effectiveLessonTitle, course.title, sourceScript, {
           language: targetLangInfo.code,
-          targetWpm: 130,
+          previousConcept,
+          nextConcept,
+          slideContext,
+          targetWpm: 135,
           signal: req.abortController?.signal,
           timeoutMs: 50000
         }),
         timeoutPromise
       ]);
+      const finalAudit = interactiveCourseService.auditNarrationQuality(sourceScript, explanation);
+      aiGenerationSucceeded = Boolean(explanation && explanation.trim().length >= 50 && finalAudit.passesAudit);
     } catch (lectureErr) {
       console.warn(`[PERF:LLM_END] AI teacher engine fallback triggered for ${targetLanguage}:`, lectureErr.message);
       usedMockFallback = targetLangInfo.code !== 'en' || sourceScript.length <= 50;
+      aiGenerationSucceeded = false;
       explanation = sourceScript.length > 50
         ? sourceScript
         : aiService._getMockExplanation(effectiveLessonTitle, targetLanguage);
@@ -2423,7 +2482,11 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
       explanation = aiService._getMockExplanation(effectiveLessonTitle, targetLanguage);
     }
 
-    explanation = cleanUnsupportedWords(stripSlidePlaceholders(explanation));
+    explanation = String(explanation)
+      .split('\n')
+      .map(line => cleanUnsupportedWords(stripSlidePlaceholders(line)))
+      .filter(Boolean)
+      .join('\n');
 
     // 3. PERSISTENCE: Only persist genuine source-grounded explanations (never persist generic mock templates!)
     if (!usedMockFallback) {
@@ -2435,6 +2498,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
           if (targetLesson) {
             if (!targetLesson.explanations) targetLesson.explanations = {};
             if (textMatchesLanguage(explanation, targetLangInfo.code) || targetLangInfo.code === 'en') {
+              targetLesson.isAiTaught = aiGenerationSucceeded;
               targetLesson.explanations[targetLangInfo.code] = explanation;
               if (targetLangInfo.code === 'en') {
                 targetLesson.explanation = explanation;
@@ -2464,6 +2528,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
       visuals: uniqueVisuals,
       sourceSlides: matchingLesson?.sourceSlides || [],
       language: targetLangInfo,
+      isAiTaught: aiGenerationSucceeded,
       cached: false,
       fetchDurationMs: totalDuration,
       ragDurationMs: Date.now() - ragStartTime
@@ -2539,8 +2604,8 @@ router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req,
       });
     }
 
-    // 1b. Lesson explanation fallback: ONLY if the lesson is exclusively mapped to this single slide
-    if (matchingLesson && Array.isArray(matchingLesson.sourceSlides) && matchingLesson.sourceSlides.length === 1) {
+    // 1b. Lesson explanation fallback: ONLY if the lesson is exclusively mapped to this single slide AND AI-taught
+    if (matchingLesson && matchingLesson.isAiTaught === true && Array.isArray(matchingLesson.sourceSlides) && matchingLesson.sourceSlides.length === 1) {
       const lessonExp = matchingLesson.explanations?.[targetLangInfo.code] ||
         (targetLangInfo.code === 'en' ? (matchingLesson.explanation || matchingLesson.spoken_explanation) : null);
       if (lessonExp && typeof lessonExp === 'string' && lessonExp.trim().length > 30) {
@@ -2902,7 +2967,7 @@ router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
       } catch (_) { }
     }
 
-    const { message, lessonId, lessonTitle, currentConcept, language, conversationHistory, conversationId } = req.body;
+    const { message, moduleTitle, lessonId, lessonTitle, slideNumber, slideContent, previousExplanation, currentConcept, language, conversationHistory, conversationId } = req.body;
     if (!message) {
       return res.status(400).json({ error: 'Message is required.' });
     }
@@ -3000,12 +3065,23 @@ router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
     }
 
     const ragContext = interactiveCourseService.buildTeachingRAGContext(course, effectiveLessonTitle, message, chunks);
-    const hasCourseMaterial = Boolean((chunks && chunks.length > 0) || (course?.fileText && course.fileText.trim().length > 20));
-    const lessonSpecificContext = activeLessonObj?.explanation
-      ? `[ACTIVE LESSON CONTEXT: "${effectiveLessonTitle}"]\n${String(activeLessonObj.explanation).slice(0, 600)}\n\n`
-      : '';
+    const hasCourseMaterial = Boolean((chunks && chunks.length > 0) || (course?.fileText && course.fileText.trim().length > 20) || slideContent || previousExplanation);
+    const effectiveModule = moduleTitle || activeLessonObj?.moduleTitle || activeLessonObj?.chapterTitle || '';
+    const slideNum = slideNumber || activeLessonSlides[0] || null;
+    const matchedSlideObj = slideNum && Array.isArray(parsedCurr?.slides)
+      ? parsedCurr.slides.find(s => Number(s.slideNumber || s.sourceSlide) === Number(slideNum))
+      : null;
+    const slideDetailText = slideContent || matchedSlideObj?.fullText || matchedSlideObj?.text || '';
+    const lessonExplanationText = previousExplanation || activeLessonObj?.explanation || '';
+    const lessonSpecificContext = [
+      effectiveModule ? `Module: "${effectiveModule}"` : '',
+      effectiveLessonTitle ? `Lesson: "${effectiveLessonTitle}"` : '',
+      slideNum ? `Current Slide: ${slideNum}` : '',
+      slideDetailText ? `Slide Content:\n${String(slideDetailText).slice(0, 500)}` : '',
+      lessonExplanationText ? `Previous Teaching Explanation:\n${String(lessonExplanationText).slice(0, 600)}` : ''
+    ].filter(Boolean).join('\n');
     const compactGroundedContext = hasCourseMaterial
-      ? `${lessonSpecificContext}${ragContext.groundedContext || ''}`.slice(0, 1800)
+      ? `${lessonSpecificContext ? lessonSpecificContext + '\n\n' : ''}${ragContext.groundedContext || ''}`.slice(0, 2200)
       : 'NO_COURSE_MATERIAL_AVAILABLE: The uploaded course does not contain verified content for this query.';
 
     const systemPrompt = `/no_think

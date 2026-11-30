@@ -187,3 +187,69 @@ export const detectCountryFromPhone = (phone) => {
   return null
 }
 
+/**
+ * Expected national (excluding dial code) digit length [min, max] per ISO country code.
+ */
+export const PHONE_DIGIT_RULES = {
+  SG: [8, 8],
+  IN: [10, 10],
+  MY: [9, 10],
+  US: [10, 10],
+  CA: [10, 10],
+  GB: [10, 10],
+  AU: [9, 9],
+  NZ: [8, 9],
+  CN: [11, 11],
+  BD: [10, 10],
+  ID: [9, 12],
+  PH: [10, 10],
+  MM: [8, 10],
+  TH: [9, 9],
+  VN: [9, 10],
+  LK: [9, 9],
+  PK: [10, 10],
+  NP: [10, 10],
+  JP: [10, 10],
+  KR: [9, 10],
+  TW: [9, 9],
+  HK: [8, 8],
+  AE: [9, 9],
+  SA: [9, 9],
+  QA: [8, 8],
+  DE: [10, 11],
+  FR: [9, 9],
+  BR: [10, 11]
+}
+
+export const getPhoneDigitRule = (countryQuery) => {
+  const c = getCountry(countryQuery) || getCountry('SG')
+  const [min, max] = PHONE_DIGIT_RULES[c?.code] || [7, 15]
+  return { country: c, min, max }
+}
+
+export const validatePhoneForCountry = (phone, countryQuery) => {
+  const detected = detectCountryFromPhone(phone)
+  const { country, min, max } = getPhoneDigitRule(countryQuery || detected?.code || 'SG')
+  const raw = String(phone || '').trim()
+  if (!raw) {
+    return { valid: false, localDigits: '', count: 0, min, max, country, message: 'Phone number is required.' }
+  }
+
+  let localPart = raw
+  if (country?.dialCode && raw.startsWith(country.dialCode)) {
+    localPart = raw.slice(country.dialCode.length)
+  } else if (raw.startsWith('+')) {
+    localPart = raw.replace(/^\+\d{1,4}\s*/, '')
+  }
+
+  const localDigits = localPart.replace(/\D/g, '')
+  const count = localDigits.length
+  const valid = count >= min && count <= max
+  const expectedLabel = min === max ? `${min} digits` : `${min}–${max} digits`
+  const message = valid
+    ? ''
+    : `${country?.name || 'Selected country'} (${country?.dialCode || ''}) phone number must be ${expectedLabel} (${count}/${max}).`
+
+  return { valid, localDigits, count, min, max, country, message }
+}
+

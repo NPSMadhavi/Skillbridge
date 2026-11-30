@@ -251,7 +251,7 @@ const Login = ({ onSuccess }) => {
             setFaceCopy('Center your face inside the ring…')
             await wait(450, signal)
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       setScanProgress(50)

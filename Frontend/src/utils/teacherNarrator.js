@@ -175,8 +175,10 @@ export function buildTeacherLectureSentences(rawContent, lessonTitle = '', cours
     ];
   }
 
-  // Add warm opening if missing for English
-  if (isEnglish && !hasIntroduced && sentences.length > 0) {
+  // Only add a fallback opening if the input looks like raw bullet fragments without a natural prose intro
+  const firstSentence = sentences[0] || '';
+  const alreadyHasNaturalOpening = sentences.length >= 2 && firstSentence.split(/\s+/).length >= 8 && bulletCount === 0;
+  if (isEnglish && !hasIntroduced && sentences.length > 0 && !alreadyHasNaturalOpening) {
     sentences.unshift(`Welcome! Today we will explore ${topicName}.`);
   }
 

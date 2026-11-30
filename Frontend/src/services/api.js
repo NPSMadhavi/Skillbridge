@@ -177,6 +177,18 @@ export const api = {
     return res.json();
   },
 
+  checkCompanySlug: async (slug) => {
+    const res = await fetch(`${API_BASE_URL}/super-admin/check-slug?slug=${encodeURIComponent(slug || '')}`, {
+      method: 'GET',
+      headers: getHeaders('super'),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to check slug availability.');
+    }
+    return res.json();
+  },
+
   createCompany: async (companyData) => {
     const res = await fetch(`${API_BASE_URL}/super-admin/companies`, {
       method: 'POST',
@@ -697,10 +709,15 @@ export const api = {
     return res.json();
   },
 
-  chatWithTutor: async (courseId, chatData) => {
+  chatWithTutor: async (courseId, chatData, externalSignal = null) => {
     const url = `${API_BASE_URL}/courses/${courseId}/chat`;
     const controller = new AbortController();
     const abortTimeout = setTimeout(() => controller.abort(), 60000);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
 
     try {
       const res = await fetch(url, {
@@ -710,8 +727,12 @@ export const api = {
         body: JSON.stringify({
           message: chatData.message || chatData.text,
           courseTitle: chatData.courseTitle,
+          moduleTitle: chatData.moduleTitle,
           lessonId: chatData.lessonId,
           lessonTitle: chatData.lessonTitle,
+          slideNumber: chatData.slideNumber,
+          slideContent: chatData.slideContent,
+          previousExplanation: chatData.previousExplanation,
           currentConcept: chatData.currentConcept,
           language: chatData.language,
           conversationId: chatData.conversationId,

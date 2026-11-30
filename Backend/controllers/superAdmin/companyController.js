@@ -1,5 +1,15 @@
 import { tenantService } from '../../services/tenantService.js';
 
+export const checkSlug = async (req, res) => {
+  try {
+    const result = await tenantService.checkSlugAvailability(req.query.slug || '');
+    res.json(result);
+  } catch (error) {
+    console.error('Check slug error:', error);
+    res.status(500).json({ error: error.message || 'Failed to check slug availability.' });
+  }
+};
+
 export const listCompanies = async (req, res) => {
   try {
     const companies = await tenantService.listCompanies();

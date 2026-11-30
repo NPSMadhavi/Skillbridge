@@ -27,14 +27,8 @@ export default function SuperAdminSidebar({
           }`}
       >
         {/* Brand Header */}
-        <div className="h-16 px-5 flex items-center border-b border-slate-100 gap-3 shrink-0">
+        <div className="h-16 px-5 flex items-center border-b border-slate-100 shrink-0">
           <img src={logo} alt="SkillBridge" className="h-8 w-auto object-contain" />
-          <div className="flex flex-col">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-[#f06400]">
-              Control Panel
-            </span>
-            <span className="text-xs font-semibold text-slate-700">Super Admin</span>
-          </div>
         </div>
 
         {/* Navigation Items */}

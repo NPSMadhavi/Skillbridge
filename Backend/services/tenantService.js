@@ -527,6 +527,26 @@ export const tenantService = {
   },
 
   /**
+   * Check whether a company slug / code is already used in Master DB
+   */
+  async checkSlugAvailability(rawSlug) {
+    const normalized = String(rawSlug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!normalized || normalized.length < 2) {
+      return { slug: normalized, valid: false, available: false };
+    }
+    const existing = await masterPrisma.company.findUnique({
+      where: { code: normalized },
+      select: { id: true, name: true, code: true }
+    });
+    return {
+      slug: normalized,
+      valid: true,
+      available: !existing,
+      existingCompanyName: existing?.name || null
+    };
+  },
+
+  /**
    * List all companies (Metadata only - NO tenant courses/users exposed)
    */
   async listCompanies() {

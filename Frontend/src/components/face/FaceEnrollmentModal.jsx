@@ -311,33 +311,11 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
     const currentStep = ENROLLMENT_STEPS[stepIndexRef.current]
     if (!currentStep) return
 
-    // Draw subtle deep-scan biometric landmark mesh onto mirrored overlay canvas
+    // Clear overlay canvas (no landmark dots drawn over face)
     const overlay = overlayCanvasRef.current
-    const video = videoRef.current
-    if (overlay && video && video.videoWidth > 0) {
-      if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) {
-        overlay.width = video.videoWidth
-        overlay.height = video.videoHeight
-      }
+    if (overlay) {
       const oCtx = overlay.getContext('2d')
       oCtx.clearRect(0, 0, overlay.width, overlay.height)
-      if (results?.faceLandmarks?.[0]) {
-        const pts = results.faceLandmarks[0]
-        // Key facial contour & feature landmark indices for clean biometric HUD
-        const keyIndices = [
-          10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
-          148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
-          33, 133, 159, 145, 362, 263, 386, 374, 1, 2, 98, 327, 61, 291, 13, 14
-        ]
-        oCtx.fillStyle = 'rgba(56, 189, 248, 0.78)'
-        for (const idx of keyIndices) {
-          const p = pts[idx]
-          if (!p) continue
-          oCtx.beginPath()
-          oCtx.arc(p.x * overlay.width, p.y * overlay.height, 2.2, 0, Math.PI * 2)
-          oCtx.fill()
-        }
-      }
     }
 
     // 1. Face Count Check
@@ -552,14 +530,11 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-block h-2 w-2 rounded-full bg-sky animate-pulse" />
-              <h2 id="face-enrollment-title" className="font-display text-base sm:text-lg font-bold text-fg">
-                Deep Face Biometric Enrollment
-              </h2>
-            </div>
+            <h2 id="face-enrollment-title" className="font-display text-base sm:text-lg font-bold text-fg">
+              Face Registration
+            </h2>
             <p className="mt-0.5 text-[11px] text-muted">
-              5-pose 478-landmark liveness scan • {Object.keys(completedSteps).length} of {ENROLLMENT_STEPS.length} complete
+              {Object.keys(completedSteps).length} of {ENROLLMENT_STEPS.length} complete
             </p>
           </div>
           <button
@@ -574,31 +549,7 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
           </button>
         </div>
 
-        {/* Step Progress Bar - Neat Segmented Pill */}
-        <div className="mt-3 grid grid-cols-5 gap-1 rounded-xl bg-ink/70 p-1 border border-line/60">
-          {ENROLLMENT_STEPS.map((step, idx) => {
-            const isDone = completedSteps[step.id]
-            const isCurrent = idx === stepIndex
-            return (
-              <div
-                key={step.id}
-                className={`flex items-center justify-center py-1.5 px-0.5 rounded-lg text-center transition ${
-                  isDone
-                    ? 'bg-ok/15 text-ok font-semibold'
-                    : isCurrent
-                    ? 'bg-orange/15 text-orange font-bold ring-1 ring-orange/40'
-                    : 'text-muted/60'
-                }`}
-              >
-                <span className="text-[10px] sm:text-[11px] truncate">
-                  {isDone ? '✓ ' : ''}{step.shortLabel}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* Deep Biometric Camera Viewport with Landmark Mesh & Reticle */}
+        {/* Camera Viewport */}
         <div className="relative mt-3.5 overflow-hidden rounded-2xl border border-line bg-slate-950 h-[245px] sm:h-[265px] flex items-center justify-center shadow-inner">
           <video
             ref={videoRef}
@@ -622,32 +573,35 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
                   : 'border-orange-400/90 shadow-[0_0_24px_rgba(249,115,22,0.3)]'
               }`}
             >
-              <div className="absolute inset-x-3 top-1/2 h-[1.5px] -translate-y-1/2 bg-gradient-to-r from-transparent via-sky-400/80 to-transparent animate-pulse" />
               {currentStep.id === 'look_up' && (
-                <div className="absolute top-2 inset-x-0 flex justify-center animate-bounce">
-                  <span className="rounded-full bg-sky/90 backdrop-blur-sm px-2.5 py-0.5 text-[11px] text-white font-semibold shadow">
-                    Tilt Up
+                <div className="absolute -top-3 inset-x-0 flex justify-center">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-0.5 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                    <span className="text-xs leading-none">↑</span>
+                    <span>Up</span>
                   </span>
                 </div>
               )}
               {currentStep.id === 'turn_left' && (
-                <div className="absolute left-1 inset-y-0 flex items-center animate-pulse">
-                  <span className="rounded-full bg-sky/90 backdrop-blur-sm px-2 py-0.5 text-[11px] text-white font-semibold shadow">
-                    Turn Left
+                <div className="absolute -left-5 inset-y-0 flex items-center">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-1 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                    <span className="text-xs leading-none">←</span>
+                    <span>Left</span>
                   </span>
                 </div>
               )}
               {currentStep.id === 'turn_right' && (
-                <div className="absolute right-1 inset-y-0 flex items-center animate-pulse">
-                  <span className="rounded-full bg-sky/90 backdrop-blur-sm px-2 py-0.5 text-[11px] text-white font-semibold shadow">
-                    Turn Right
+                <div className="absolute -right-5 inset-y-0 flex items-center">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-1 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                    <span>Right</span>
+                    <span className="text-xs leading-none">→</span>
                   </span>
                 </div>
               )}
               {currentStep.id === 'look_down' && (
-                <div className="absolute bottom-2 inset-x-0 flex justify-center animate-bounce">
-                  <span className="rounded-full bg-sky/90 backdrop-blur-sm px-2.5 py-0.5 text-[11px] text-white font-semibold shadow">
-                    Tilt Down
+                <div className="absolute -bottom-3 inset-x-0 flex justify-center">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-0.5 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                    <span className="text-xs leading-none">↓</span>
+                    <span>Down</span>
                   </span>
                 </div>
               )}

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { COUNTRIES, getCountry, getCountryDialCode, applyCountryDialCode, detectCountryFromPhone } from '../data/countries';
+import { COUNTRIES, getCountry, applyCountryDialCode, detectCountryFromPhone, validatePhoneForCountry } from '../data/countries';
 
 const QUICK_COUNTRIES = ['SG', 'MY', 'IN', 'US', 'GB', 'AU', 'ID', 'CN'];
 
@@ -85,11 +85,23 @@ export default function PhoneInputWithCountry({
     }
   };
 
-  const computedPlaceholder = placeholder || `e.g. ${activeCountry.dialCode} 8000 0000`;
+  const phoneValidation = useMemo(
+    () => validatePhoneForCountry(value, activeCountry.code),
+    [value, activeCountry.code]
+  );
 
+  const computedPlaceholder = placeholder || (
+    phoneValidation.min === phoneValidation.max
+      ? `${activeCountry.dialCode} ${'9'.repeat(phoneValidation.min)}`
+      : `e.g. ${activeCountry.dialCode} 8000 0000`
+  );
+
+  const hasTypedLocalDigits = phoneValidation.count > 0;
   const bgStyle = darkMode
     ? 'bg-ink/60 border-line text-fg focus-within:border-sky'
-    : 'bg-white border-slate-300 text-slate-800 focus-within:border-blue-400 focus-within:ring-3 focus-within:ring-blue-100';
+    : hasTypedLocalDigits && !phoneValidation.valid
+      ? 'bg-white border-red-400 text-slate-800 focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
+      : 'bg-white border-slate-300 text-slate-800 focus-within:border-[#0e2246] focus-within:ring-2 focus-within:ring-blue-100';
 
   const btnStyle = darkMode
     ? 'hover:bg-panel border-r border-line text-fg'
@@ -102,7 +114,7 @@ export default function PhoneInputWithCountry({
   return (
     <div className={`relative ${className}`} ref={dropdownRef}>
       <div
-        className={`flex items-center rounded-xl border transition-all overflow-hidden ${bgStyle} ${
+        className={`flex items-center rounded-lg border transition-all overflow-hidden ${bgStyle} ${
           disabled ? 'opacity-60 cursor-not-allowed' : ''
         }`}
       >
@@ -111,11 +123,11 @@ export default function PhoneInputWithCountry({
           type="button"
           disabled={disabled}
           onClick={() => setIsOpen((prev) => !prev)}
-          className={`px-3 py-2.5 flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors cursor-pointer select-none ${btnStyle}`}
+          className={`px-2.5 py-2 flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors cursor-pointer select-none ${btnStyle}`}
           title="Select Country & Dial Code"
           aria-expanded={isOpen}
         >
-          <span className="text-base leading-none">{activeCountry.flag}</span>
+          <span className="text-sm leading-none">{activeCountry.flag}</span>
           <span className="font-mono text-xs">{activeCountry.dialCode}</span>
           <svg
             className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180 text-blue-500' : 'text-slate-400'}`}
@@ -137,31 +149,36 @@ export default function PhoneInputWithCountry({
           value={value}
           onChange={handleInputChange}
           placeholder={computedPlaceholder}
-          className="flex-1 min-w-0 px-3 py-2.5 bg-transparent text-xs outline-none placeholder-slate-400 font-mono tracking-tight"
+          className="flex-1 min-w-0 px-3 py-2 bg-transparent text-xs outline-none placeholder-slate-400 font-mono tracking-tight"
         />
       </div>
+      {hasTypedLocalDigits && !phoneValidation.valid && (
+        <p className="mt-1 text-[11px] font-medium text-red-600">
+          {phoneValidation.message}
+        </p>
+      )}
 
       {/* Country Selection Dropdown Popover */}
       {isOpen && (
         <div
-          className={`absolute left-0 top-full mt-1.5 w-72 sm:w-80 rounded-xl border z-50 p-2 text-xs flex flex-col max-h-72 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-100 ${dropdownBg}`}
+          className={`absolute left-0 top-full mt-1 w-60 sm:w-64 rounded-lg border z-50 p-1.5 text-xs flex flex-col max-h-48 overflow-hidden ${dropdownBg}`}
         >
           {/* Search Bar */}
-          <div className="relative mb-2 shrink-0">
+          <div className="relative mb-1.5 shrink-0">
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="Search country or dial code..."
+              placeholder="Search country or code..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className={`w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border outline-none ${
+              className={`w-full pl-7 pr-2.5 py-1.5 text-xs rounded-md border outline-none ${
                 darkMode
                   ? 'bg-ink/80 border-line text-fg placeholder:text-muted focus:border-sky'
                   : 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400 focus:border-blue-400 focus:bg-white'
               }`}
             />
             <svg
-              className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2"
+              className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-2"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -169,34 +186,6 @@ export default function PhoneInputWithCountry({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
           </div>
-
-          {/* Quick country chips (when not searching) */}
-          {!search && (
-            <div className="flex flex-wrap gap-1 mb-2 pb-2 border-b border-slate-100 dark:border-line shrink-0">
-              {QUICK_COUNTRIES.map((cCode) => {
-                const c = getCountry(cCode);
-                if (!c) return null;
-                const isSelected = activeCountry.code === c.code;
-                return (
-                  <button
-                    key={c.code}
-                    type="button"
-                    onClick={() => handleSelectCountry(c)}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono flex items-center gap-1 cursor-pointer transition-colors ${
-                      isSelected
-                        ? 'bg-blue-600 text-white font-semibold'
-                        : darkMode
-                        ? 'bg-ink hover:bg-slate-700 text-slate-300'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    <span>{c.flag}</span>
-                    <span>{c.dialCode}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {/* Full List */}
           <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
