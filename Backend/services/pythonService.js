@@ -109,7 +109,7 @@ export async function detectFace(image) {
 }
 
 /**
- * Extracts 128-dimensional SFace neural embedding from face image via Central AI Gateway.
+ * Extracts 512-dimensional InsightFace buffalo_l neural embedding from face image via Central AI Gateway.
  */
 export async function extractFaceEmbedding(image) {
   const rawBuf = Buffer.isBuffer(image) ? image : bufferFromBase64(image);
@@ -161,6 +161,14 @@ export async function compareFaceWithEmbedding(image, candidateEmbedding) {
   const form = new FormData();
   form.append('file', buffer, { filename, contentType });
   const embVector = Array.isArray(candidateEmbedding) ? candidateEmbedding : (candidateEmbedding?.embedding || candidateEmbedding);
+  if (Array.isArray(embVector) && embVector.length === 128) {
+    return {
+      matched: false,
+      similarity: 0,
+      needsReEnrollment: true,
+      error: 'Stored face profile uses the legacy 128-d SFace format. Please re-enroll your face photo for 512-d InsightFace buffalo_l.'
+    };
+  }
   form.append('embedding_json', JSON.stringify(embVector));
 
   const headers = { ...form.getHeaders(), ...getServiceHeaders() };
@@ -179,6 +187,17 @@ export async function compareFaceWithEmbedding(image, candidateEmbedding) {
       err.isAuthError = true;
       throw err;
     }
+    if (error.response?.status === 400 || error.response?.status === 422) {
+      const detail = String(error.response?.data?.detail || error.response?.data?.error || '');
+      if (/dimension|512|128|shape|length/i.test(detail)) {
+        return {
+          matched: false,
+          similarity: 0,
+          needsReEnrollment: true,
+          error: 'Stored face embedding dimensions do not match 512-d InsightFace buffalo_l. Please re-enroll your face photo.'
+        };
+      }
+    }
     const err = new Error(formatGatewayError(error));
     err.status = error.response?.status || 503;
     throw err;
@@ -195,9 +214,10 @@ class PythonService {
     const raw = Array.isArray(imageBase64) ? imageBase64[0] : imageBase64;
     try {
       const embedding = await extractFaceEmbedding(raw);
-      console.log(`[FaceID] Successfully extracted SFace embedding (dim: ${embedding.length}) from Central AI Gateway.`);
+      console.log(`[FaceID] Successfully extracted InsightFace buffalo_l embedding (dim: ${embedding.length}) from Central AI Gateway.`);
       return JSON.stringify({
-        type: 'sface_embedding_v1',
+        type: embedding.length >= 512 ? 'insightface_buffalo_l_512d' : 'sface_embedding_v1',
+        model: embedding.length >= 512 ? 'buffalo_l' : 'sface',
         dimensions: embedding.length,
         embedding,
         timestamp: Date.now()
@@ -215,10 +235,10 @@ class PythonService {
   }
 
   /**
-   * Verifies query face image against candidates using SFace 128-d neural embeddings.
+   * Verifies query face image against candidates using InsightFace buffalo_l 512-d neural embeddings.
    * @param {string|Array<string>} queryImage Base64 of live camera capture
    * @param {Array<{id: string, faceEmbedding?: string, encrypted_embedding?: string, faceImage?: string}>} candidates List of candidates in tenant
-   * @returns {Promise<{matched: boolean, user_id: string|null, id: string|null, confidence: number, serviceUnavailable?: boolean}>}
+   * @returns {Promise<{matched: boolean, user_id: string|null, id: string|null, confidence: number, serviceUnavailable?: boolean, needsReEnrollment?: boolean}>}
    */
   async verifyFace(queryImage, candidates) {
     const frames = Array.isArray(queryImage) ? queryImage.filter(Boolean) : (queryImage ? [queryImage] : []);
@@ -248,11 +268,12 @@ class PythonService {
     }
 
     // 1. Score all captured burst frames against enrolled candidates (stop early on confident match)
-    // Official OpenCV SFace cosine similarity threshold is 0.363 (different people score ~0.0-0.25).
-    const MATCH_THRESHOLD = 0.363;
+    // InsightFace buffalo_l 512-d cosine similarity threshold: 0.38 (legacy SFace 128-d: 0.363).
+    const MATCH_THRESHOLD = 0.38;
     let bestCandidate = null;
     let highestSimilarity = -1;
     let anyEmbeddingExtracted = false;
+    let hasLegacyDimensionMismatch = false;
     let lastExtractError = null;
 
     for (const frame of frames) {
@@ -298,6 +319,8 @@ class PythonService {
               highestSimilarity = sim;
               bestCandidate = cand;
             }
+          } else if (candidateVec && candidateVec.length > 0 && candidateVec.length !== queryEmbedding.length) {
+            hasLegacyDimensionMismatch = true;
           }
         } catch (_) {}
       }
@@ -333,6 +356,18 @@ class PythonService {
         confidence: 0,
         serviceUnavailable: true,
         error: 'Face recognition service is currently unavailable. Please sign in with email and password.'
+      };
+    }
+
+    if (highestSimilarity < 0 && hasLegacyDimensionMismatch) {
+      console.warn('[FaceID] Legacy 128-d embedding mismatch against 512-d InsightFace buffalo_l.');
+      return {
+        matched: false,
+        id: null,
+        user_id: null,
+        confidence: 0,
+        needsReEnrollment: true,
+        error: 'Your stored face profile uses the older 128-d format. Please re-enroll your face photo for the upgraded 512-d InsightFace model.'
       };
     }
 

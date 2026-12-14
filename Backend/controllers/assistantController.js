@@ -1,5 +1,6 @@
 import masterPrisma from '../config/masterPrisma.js';
 import aiService from '../services/aiService.js';
+import aiConfig from '../config/aiConfig.js';
 import { resolveLanguageInfo } from '../utils/language.js';
 
 /**
@@ -260,7 +261,7 @@ export const askVoiceAssistant = async (req, res) => {
       conversationHistory: conversationHistory || []
     }, {
       signal: req.abortController?.signal,
-      timeoutMs: 25000
+      timeoutMs: aiConfig.chatTimeoutMs
     });
 
     res.json({

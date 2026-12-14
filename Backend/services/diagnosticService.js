@@ -2,6 +2,7 @@ import axios from 'axios';
 import prisma from '../config/prisma.js';
 import masterPrisma from '../config/masterPrisma.js';
 import aiService from './aiService.js';
+import aiConfig, { getFrontendUrl, getBackendUrl } from '../config/aiConfig.js';
 import { getJwtValidationStatus } from '../config/jwtConfig.js';
 import {
   getChatGatewayUrl,
@@ -71,8 +72,8 @@ async function probeEndpoint(url, path, { acceptedStatuses = [200], timeout = 40
  */
 export async function runStartupDiagnostics({ port = 5000, isProduction = false } = {}) {
   const envName = process.env.NODE_ENV || (isProduction ? 'production' : 'development');
-  const frontendUrl = process.env.FRONTEND_URL || (isProduction ? 'https://brutallyhired.com/' : 'http://localhost:5173');
-  const backendUrl = isProduction ? 'https://brutallyhired.com' : `http://localhost:${port}`;
+  const frontendUrl = getFrontendUrl() || '(FRONTEND_URL not set)';
+  const backendUrl = getBackendUrl(port);
   const hasApiKey = Boolean(getGatewayApiKey());
 
   // 1. Database Check
@@ -112,7 +113,7 @@ export async function runStartupDiagnostics({ port = 5000, isProduction = false 
     const health = await aiService.checkGatewayHealth();
     llmStatus = {
       status: 'CONNECTED',
-      message: `Connected (${health.modelDetails || health.model || 'qwen3.5:9b'})`
+      message: `Connected (${health.modelDetails || health.model || aiConfig.chatModel || 'model unknown'})`
     };
   } catch (llmErr) {
     if (llmErr.statusCode === 401 || llmErr.status === 401) {
@@ -131,7 +132,7 @@ export async function runStartupDiagnostics({ port = 5000, isProduction = false 
   const faceProbe = await probeEndpoint(faceUrl, '/api/v1/face/detect', { acceptedStatuses: [200, 400, 405] });
   let faceDisplay = faceProbe.message;
   if (faceProbe.status === 'CONNECTED') {
-    faceDisplay = 'Connected (YuNet + SFace 128-d)';
+    faceDisplay = 'Connected (InsightFace buffalo_l 512-d)';
   }
 
   // 5. STT (Speech-to-Text) Service
@@ -169,7 +170,7 @@ export async function runStartupDiagnostics({ port = 5000, isProduction = false 
   const embedProbe = await probeEndpoint(embedUrl, '/api/v1/embeddings', { acceptedStatuses: [200, 400, 405] });
   let embedDisplay = embedProbe.message;
   if (embedProbe.status === 'CONNECTED') {
-    embedDisplay = 'Connected (BAAI/bge-m3 768-d)';
+    embedDisplay = `Connected (${aiConfig.embedding.modelLabel ? `${aiConfig.embedding.modelLabel} ` : ''}${aiConfig.embedding.dimensions}-d)`;
   }
 
   // Pretty Console Output

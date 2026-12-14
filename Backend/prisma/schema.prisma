@@ -64,6 +64,8 @@ model Course {
   chunks       CourseChunk[]
   translations ChunkTranslation[]
   assignments  UserCourseAssignment[]
+  videoProjects VideoProject[]
+  videoOutputs  VideoOutput[]
 }
 
 model CourseChunk {
@@ -128,5 +130,102 @@ model UserCourseAssignment {
   @@unique([userId, courseId])
   @@index([userId])
   @@index([courseId])
+}
+
+model AvatarProfile {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  displayName String
+  gender      String   @default("FEMALE")
+  previewUrl  String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model LanguageVoice {
+  id           String   @id @default(uuid())
+  languageCode String   @unique
+  languageName String
+  voiceName    String
+  provider     String   @default("microsoft_neural")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model VideoProject {
+  id            String     @id @default(uuid())
+  courseId      String
+  avatarProfile String     @default("female_teacher_01")
+  layout        String     @default("avatar_with_slides")
+  languages     Json       // Array of language codes e.g. ["en","te","ta","bn","hi"]
+  status        String     @default("QUEUED")
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  course        Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  jobs          VideoJob[]
+  outputs       VideoOutput[]
+
+  @@index([courseId])
+}
+
+model VideoJob {
+  id           String        @id @default(uuid())
+  projectId    String
+  gatewayJobId String?
+  status       String        @default("QUEUED")
+  progress     Int           @default(0)
+  error        String?       @db.Text
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  project      VideoProject  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks        VideoJobTask[]
+
+  @@index([projectId])
+  @@index([gatewayJobId])
+}
+
+model VideoJobTask {
+  id           String   @id @default(uuid())
+  jobId        String
+  lessonId     String?
+  lessonNumber Int?
+  languageCode String
+  status       String   @default("QUEUED")
+  progress     Int      @default(0)
+  error        String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  job          VideoJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, lessonId, languageCode])
+  @@index([jobId])
+}
+
+model VideoOutput {
+  id           String        @id @default(uuid())
+  projectId    String?
+  courseId     String
+  lessonId     String?
+  lessonNumber Int?
+  languageCode String
+  videoUrl     String
+  subtitleUrl  String?
+  filePath     String?
+  subtitlePath String?
+  durationSec  Int?
+  isPublished  Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  project      VideoProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  course       Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, languageCode])
+  @@index([courseId, lessonId, languageCode])
 }
 

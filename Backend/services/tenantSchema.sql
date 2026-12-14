@@ -150,3 +150,85 @@ ALTER TABLE "CourseChunk" ADD COLUMN IF NOT EXISTS "relatedConcepts" JSONB;
 ALTER TABLE "CourseChunk" ADD COLUMN IF NOT EXISTS "metadata" JSONB;
 ALTER TABLE "CourseChunk" ADD COLUMN IF NOT EXISTS "semanticSummary" TEXT;
 
+-- Multilingual AI Avatar Video Tables (Multi-Tenant Safe)
+CREATE TABLE IF NOT EXISTS "AvatarProfile" (
+    "id" TEXT PRIMARY KEY,
+    "code" TEXT NOT NULL UNIQUE,
+    "displayName" TEXT NOT NULL,
+    "gender" TEXT NOT NULL DEFAULT 'FEMALE',
+    "previewUrl" TEXT,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS "LanguageVoice" (
+    "id" TEXT PRIMARY KEY,
+    "languageCode" TEXT NOT NULL UNIQUE,
+    "languageName" TEXT NOT NULL,
+    "voiceName" TEXT NOT NULL,
+    "provider" TEXT NOT NULL DEFAULT 'microsoft_neural',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS "VideoProject" (
+    "id" TEXT PRIMARY KEY,
+    "courseId" TEXT NOT NULL REFERENCES "Course"("id") ON DELETE CASCADE,
+    "avatarProfile" TEXT NOT NULL DEFAULT 'female_teacher_01',
+    "layout" TEXT NOT NULL DEFAULT 'avatar_with_slides',
+    "languages" JSONB NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'QUEUED',
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS "VideoProject_courseId_idx" ON "VideoProject"("courseId");
+
+CREATE TABLE IF NOT EXISTS "VideoJob" (
+    "id" TEXT PRIMARY KEY,
+    "projectId" TEXT NOT NULL REFERENCES "VideoProject"("id") ON DELETE CASCADE,
+    "gatewayJobId" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'QUEUED',
+    "progress" INTEGER NOT NULL DEFAULT 0,
+    "error" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS "VideoJob_projectId_idx" ON "VideoJob"("projectId");
+CREATE INDEX IF NOT EXISTS "VideoJob_gatewayJobId_idx" ON "VideoJob"("gatewayJobId");
+
+CREATE TABLE IF NOT EXISTS "VideoJobTask" (
+    "id" TEXT PRIMARY KEY,
+    "jobId" TEXT NOT NULL REFERENCES "VideoJob"("id") ON DELETE CASCADE,
+    "lessonId" TEXT,
+    "lessonNumber" INTEGER,
+    "languageCode" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'QUEUED',
+    "progress" INTEGER NOT NULL DEFAULT 0,
+    "error" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "VideoJobTask_jobId_lessonId_languageCode_key" UNIQUE ("jobId", "lessonId", "languageCode")
+);
+CREATE INDEX IF NOT EXISTS "VideoJobTask_jobId_idx" ON "VideoJobTask"("jobId");
+
+CREATE TABLE IF NOT EXISTS "VideoOutput" (
+    "id" TEXT PRIMARY KEY,
+    "projectId" TEXT REFERENCES "VideoProject"("id") ON DELETE SET NULL,
+    "courseId" TEXT NOT NULL REFERENCES "Course"("id") ON DELETE CASCADE,
+    "lessonId" TEXT,
+    "lessonNumber" INTEGER,
+    "languageCode" TEXT NOT NULL,
+    "videoUrl" TEXT NOT NULL,
+    "subtitleUrl" TEXT,
+    "filePath" TEXT,
+    "subtitlePath" TEXT,
+    "durationSec" INTEGER,
+    "isPublished" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS "VideoOutput_courseId_languageCode_idx" ON "VideoOutput"("courseId", "languageCode");
+CREATE INDEX IF NOT EXISTS "VideoOutput_courseId_lessonId_languageCode_idx" ON "VideoOutput"("courseId", "lessonId", "languageCode");
+

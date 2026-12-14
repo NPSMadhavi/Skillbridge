@@ -13,11 +13,13 @@ import translationService from '../services/translationService.js';
 import interactiveCourseService from '../services/interactiveCourseService.js';
 import documentExtractor from '../services/documentExtractor.js';
 import { validateDocumentFile, submitDocumentJob, pollDocumentJobResult } from '../services/ubuntuDocumentClient.js';
+import videoGenerationService from '../services/videoGenerationService.js';
 import tenantService from '../services/tenantService.js';
 import { authenticateToken, optionalAuthenticateToken, requireRole } from '../middleware/auth.js';
 import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
 import { cleanUnsupportedWords, stripSlidePlaceholders, isBinaryNoiseText, isPlaceholderTitle } from '../utils/contentQuality.js';
 import { getGatewayBaseUrl, getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
+import aiConfig, { openAiReady } from '../config/aiConfig.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
 
 const router = express.Router();
@@ -164,6 +166,13 @@ async function processCourseDocumentInBackground({
   tenantCode,
 }) {
   try {
+    if (aiConfig.documentProcessingMode === 'local') {
+      // DOC_PROCESSING_MODE=local: skip the Ubuntu document service. The local pipeline below
+      // extracts text, analyses every image with LLM_VISION_MODEL, chunks and embeds.
+      const localModeErr = new Error('DOC_PROCESSING_MODE=local');
+      localModeErr.localMode = true;
+      throw localModeErr;
+    }
     console.log(`[Ubuntu Doc Pipeline] Submitting "${fileObj.originalname}" (${fileType.toUpperCase()}) for course ${courseId}...`);
     let ubuntuJob;
     try {
@@ -183,7 +192,7 @@ async function processCourseDocumentInBackground({
       result = ubuntuJob._legacyResult;
     } else {
       console.log(`[Ubuntu Doc Pipeline] Polling job ${ubuntuJob.job_id} for course ${courseId}...`);
-      result = await pollDocumentJobResult(ubuntuJob.job_id, { timeoutMs: 240000, pollIntervalMs: 2000 });
+      result = await pollDocumentJobResult(ubuntuJob.job_id, { timeoutMs: aiConfig.documentJobTimeoutMs, pollIntervalMs: 2000 });
     }
 
     const doc = result.document || {};
@@ -362,8 +371,13 @@ async function processCourseDocumentInBackground({
 
     invalidateCoursesCatalogCache(tenantCode);
     console.log(`[Ubuntu Doc Pipeline] Course ${courseId} processing completed successfully via Ubuntu AI server.`);
+    triggerBackgroundCourseVideoGeneration({ targetPrisma, courseId, title, fileName: fileObj.originalname, tenantCode });
   } catch (ubuntuErr) {
-    console.warn(`[Doc Pipeline Fallback] Ubuntu processing failed (${ubuntuErr.message}). Activating local document extraction and semantic chunking for course ${courseId}...`);
+    if (ubuntuErr.localMode) {
+      console.log(`[Doc Pipeline] Local processing (extraction, image analysis, chunking, embeddings) for course ${courseId}...`);
+    } else {
+      console.warn(`[Doc Pipeline Fallback] Ubuntu processing failed (${ubuntuErr.message}). Activating local document extraction and semantic chunking for course ${courseId}...`);
+    }
     try {
       const fallbackFileObj = {
         ...fileObj,
@@ -449,6 +463,7 @@ async function processCourseDocumentInBackground({
 
       invalidateCoursesCatalogCache(tenantCode);
       console.log(`[Doc Pipeline Fallback] Course ${courseId} successfully processed and chunked via local engine!`);
+      triggerBackgroundCourseVideoGeneration({ targetPrisma, courseId, title, fileName: fileObj.originalname, tenantCode });
     } catch (localErr) {
       console.error(`[Doc Pipeline Fallback] Both Ubuntu and local extraction failed for course ${courseId}:`, localErr.message);
       try {
@@ -477,6 +492,59 @@ async function processCourseDocumentInBackground({
       console.warn(`[File Cleanup] Could not remove temporary upload for course ${courseId}:`, cleanupErr.message);
     }
   }
+}
+
+async function resolveCompanyAvatarProfile(tenantCode) {
+  if (!tenantCode) return 'female_teacher_01';
+  try {
+    const company = await masterPrisma.company.findFirst({
+      where: { OR: [{ slug: tenantCode }, { id: tenantCode }] },
+      select: { aiVoiceGender: true },
+    });
+    return String(company?.aiVoiceGender || '').toUpperCase() === 'MALE'
+      ? 'male_teacher_01'
+      : 'female_teacher_01';
+  } catch {
+    return 'female_teacher_01';
+  }
+}
+
+function triggerBackgroundCourseVideoGeneration({ targetPrisma, courseId, title, fileName, tenantCode }) {
+  if (process.env.AUTO_GENERATE_COURSE_VIDEO === 'false') return;
+  setImmediate(async () => {
+    try {
+      const courseRecord = await targetPrisma.course.findUnique({
+        where: { id: courseId },
+        select: { title: true, fileName: true, fileText: true },
+      });
+      if (!courseRecord) return;
+
+      const persistedPath = path.join(
+        process.cwd(),
+        'uploads',
+        'courses',
+        String(courseId),
+        path.basename(fileName || courseRecord.fileName || '')
+      );
+      const ext = path.extname(persistedPath).toLowerCase();
+      const supportsFileUpload = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'].includes(ext) && fs.existsSync(persistedPath);
+      const avatarProfile = await resolveCompanyAvatarProfile(tenantCode);
+
+      await videoGenerationService.generateAndSyncCourseVideos({
+        targetPrisma,
+        courseId,
+        title: title || courseRecord.title,
+        text: courseRecord.fileText || '',
+        filePath: supportsFileUpload ? persistedPath : null,
+        fileName: courseRecord.fileName || fileName,
+        languages: ['en', 'te', 'ta', 'bn', 'hi'],
+        avatarProfile,
+        layout: 'avatar_with_slides',
+      });
+    } catch (err) {
+      console.warn(`[VideoGen] Auto-generation notice for course ${courseId}:`, err.message);
+    }
+  });
 }
 
 // 1. Admin: Create course module by uploading a document (delegates all AI/OCR/chunking/embeddings to Ubuntu AI server)
@@ -618,6 +686,198 @@ router.get('/:id/processing-status', authenticateToken, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to check course processing status.' });
+  }
+});
+
+// ============================================================================
+// MULTILINGUAL AI AVATAR VIDEO GENERATION & PLAYBACK ROUTES
+// ============================================================================
+
+router.get('/video-generation/health', authenticateToken, async (req, res) => {
+  try {
+    const health = await videoGenerationService.checkHealth();
+    return res.json(health);
+  } catch (err) {
+    return res.status(503).json({
+      status: 'unavailable',
+      error: err.message || 'Video generation gateway is unavailable.',
+    });
+  }
+});
+
+router.get('/video-generation/options', authenticateToken, async (req, res) => {
+  const [languages, avatars] = await Promise.all([
+    videoGenerationService.getSupportedLanguages(),
+    videoGenerationService.getAvatars(),
+  ]);
+  return res.json({
+    languages,
+    avatars,
+    layouts: ['avatar_with_slides', 'pip', 'fullscreen_avatar', 'slides_with_audio'],
+  });
+});
+
+router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const targetPrisma = req.prisma || prisma;
+    const course = await targetPrisma.course.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, title: true, fileName: true, fileText: true, curriculum: true },
+    });
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+
+    const {
+      languages = ['en', 'te', 'ta', 'bn', 'hi'],
+      avatarProfile,
+      layout = 'avatar_with_slides',
+    } = req.body || {};
+
+    const resolvedAvatar = avatarProfile || await resolveCompanyAvatarProfile(req.tenantCode);
+    const persistedPath = path.join(
+      process.cwd(),
+      'uploads',
+      'courses',
+      String(course.id),
+      path.basename(course.fileName || '')
+    );
+    const ext = path.extname(persistedPath).toLowerCase();
+    const hasDocFile = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'].includes(ext) && fs.existsSync(persistedPath);
+
+    res.status(202).json({
+      message: 'Multilingual AI video generation queued.',
+      courseId: course.id,
+      status: 'QUEUED',
+      languages,
+      avatarProfile: resolvedAvatar,
+      layout,
+    });
+
+    setImmediate(() => {
+      videoGenerationService.generateAndSyncCourseVideos({
+        targetPrisma,
+        courseId: course.id,
+        title: course.title,
+        text: course.fileText || '',
+        filePath: hasDocFile ? persistedPath : null,
+        fileName: course.fileName,
+        languages,
+        avatarProfile: resolvedAvatar,
+        layout,
+      }).catch((err) => {
+        console.warn(`[VideoGen] Manual trigger failed for ${course.id}:`, err.message);
+      });
+    });
+  } catch (err) {
+    console.error('[VideoGen] Failed to trigger generation:', err);
+    return res.status(500).json({ error: err.message || 'Failed to queue video generation.' });
+  }
+});
+
+router.get('/:id/videos/status', optionalAuthenticateToken, async (req, res) => {
+  try {
+    const { course } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+
+    const curr = typeof course.curriculum === 'string'
+      ? JSON.parse(course.curriculum)
+      : (course.curriculum || {});
+
+    return res.json({
+      courseId: course.id,
+      videoGeneration: curr.videoGeneration || { status: 'NOT_STARTED', progress: 0, videos: {} },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to load video generation status.' });
+  }
+});
+
+router.get('/:id/videos/:lang/:filename', async (req, res) => {
+  try {
+    const courseId = path.basename(String(req.params.id || ''));
+    const lang = path.basename(String(req.params.lang || ''));
+    const filename = path.basename(String(req.params.filename || ''));
+
+    const filePath = path.join(videoGenerationService.getCourseVideosDir(courseId), lang, filename);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'Video or subtitle file not found.' });
+    }
+
+    const ext = path.extname(filename).toLowerCase();
+    if (ext === '.vtt') {
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return fs.createReadStream(filePath).pipe(res);
+    }
+    if (ext === '.srt') {
+      res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
+    const stat = fs.statSync(filePath);
+    const fileSize = stat.size;
+    const range = req.headers.range;
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      const chunksize = (end - start) + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Content-Length': chunksize,
+        'Content-Type': 'video/mp4',
+      });
+      return fs.createReadStream(filePath, { start, end }).pipe(res);
+    }
+
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type': 'video/mp4',
+    });
+    return fs.createReadStream(filePath).pipe(res);
+  } catch (err) {
+    console.error('[VideoGen] Stream error:', err.message);
+    return res.status(500).json({ error: 'Failed to stream course video.' });
+  }
+});
+
+router.delete('/:id/videos', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const targetPrisma = req.prisma || prisma;
+    const course = await targetPrisma.course.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, curriculum: true },
+    });
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+
+    const curr = typeof course.curriculum === 'string'
+      ? JSON.parse(course.curriculum)
+      : (course.curriculum || {});
+    videoGenerationService.cancelCoursePoll(course.id);
+    const jobId = curr.videoGeneration?.jobId;
+    if (jobId) {
+      videoGenerationService.deleteJob(jobId).catch(() => {});
+    }
+
+    const videosDir = videoGenerationService.getCourseVideosDir(course.id);
+    if (fs.existsSync(videosDir)) {
+      fs.rmSync(videosDir, { recursive: true, force: true });
+    }
+
+    const nextCurr = { ...curr };
+    delete nextCurr.videoGeneration;
+    await targetPrisma.course.update({
+      where: { id: course.id },
+      data: { curriculum: nextCurr },
+    });
+
+    return res.json({ message: 'Course videos deleted successfully.' });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to delete course videos.' });
   }
 });
 
@@ -2214,7 +2474,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
     if (!course) {
       course = {
         id: req.params.id,
-        title: req.body.courseTitle || req.body.lessonTitle || 'Safety & Operations Course',
+        title: req.body.courseTitle || req.body.lessonTitle || 'this course',
         curriculum: null
       };
     }
@@ -2437,7 +2697,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
     let lectureTimer;
     try {
       const timeoutPromise = new Promise((_, reject) => {
-        lectureTimer = setTimeout(() => reject(new Error('Teacher lecture generation timeout (50s)')), 50000);
+        lectureTimer = setTimeout(() => reject(new Error(`Teacher lecture generation timeout (${aiConfig.jsonTimeoutMs}ms)`)), aiConfig.jsonTimeoutMs);
       });
       explanation = await Promise.race([
         interactiveCourseService.generateTeacherLecture(effectiveLessonTitle, course.title, sourceScript, {
@@ -2447,7 +2707,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
           slideContext,
           targetWpm: 135,
           signal: req.abortController?.signal,
-          timeoutMs: 50000
+          timeoutMs: aiConfig.jsonTimeoutMs
         }),
         timeoutPromise
       ]);
@@ -2547,7 +2807,7 @@ router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req,
     if (!course) {
       course = {
         id: req.params.id,
-        title: req.body.courseTitle || 'Safety & Operations Course',
+        title: req.body.courseTitle || 'this course',
         curriculum: null
       };
     }
@@ -2664,7 +2924,7 @@ router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req,
     let pageTimer;
     try {
       const timeoutPromise = new Promise((_, reject) => {
-        pageTimer = setTimeout(() => reject(new Error('LLM slide explanation timeout (45s)')), 45000);
+        pageTimer = setTimeout(() => reject(new Error(`LLM slide explanation timeout (${aiConfig.chatTimeoutMs}ms)`)), aiConfig.chatTimeoutMs);
       });
       structured = await Promise.race([
         aiService.explainVisibleContent({
@@ -2675,7 +2935,7 @@ router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req,
           visuals
         }, course.title, targetLangInfo.name, {
           signal: req.abortController?.signal,
-          timeoutMs: 45000
+          timeoutMs: aiConfig.chatTimeoutMs
         }),
         timeoutPromise
       ]);
@@ -2734,7 +2994,7 @@ router.post('/:id/lessons/:lessonId/quiz', optionalAuthenticateToken, async (req
     if (!course) {
       course = {
         id: req.params.id,
-        title: req.body.courseTitle || req.body.lessonTitle || 'Safety & Operations Course',
+        title: req.body.courseTitle || req.body.lessonTitle || 'this course',
         curriculum: null
       };
     }
@@ -2782,7 +3042,7 @@ router.post('/:id/lessons/:lessonId/quiz', optionalAuthenticateToken, async (req
     // Call AI Service to generate multiple-choice questions for this chapter in preferred language
     const quiz = await aiService.generateLessonQuiz(course.title, lessonTitle, contextText, targetLanguage, {
       signal: req.abortController?.signal,
-      timeoutMs: 30000
+      timeoutMs: aiConfig.jsonTimeoutMs
     });
     res.json({ quiz, language: targetLangInfo });
   } catch (error) {
@@ -2949,6 +3209,36 @@ router.post('/:id/progress', authenticateToken, async (req, res) => {
 });
 
 // 5. Chat with AI Tutor (ARIA) in context of this RAG course using semantic query search
+/**
+ * Tutor reply when the LLM is unreachable: the best-matching course chunk, trimmed to a
+ * few sentences. Only a short "try again" notice is fixed text.
+ */
+const TUTOR_RETRY_NOTICE = {
+  en: 'I could not reach the AI tutor just now. Please ask your question again in a moment.',
+  hi: 'मैं अभी AI ट्यूटर से संपर्क नहीं कर सका। कृपया थोड़ी देर बाद अपना प्रश्न फिर से पूछें।',
+  te: 'ప్రస్తుతం AI ట్యూటర్‌ను చేరుకోలేకపోయాను. దయచేసి కొద్దిసేపటి తర్వాత మీ ప్రశ్నను మళ్లీ అడగండి.',
+  ta: 'இப்போது AI ஆசிரியரை அணுக முடியவில்லை. சிறிது நேரம் கழித்து உங்கள் கேள்வியை மீண்டும் கேளுங்கள்.',
+  bn: 'এই মুহূর্তে AI টিউটরের সাথে যোগাযোগ করা যায়নি। অনুগ্রহ করে একটু পরে আবার প্রশ্ন করুন।',
+  zh: '暂时无法连接 AI 导师，请稍后再提问。',
+  ms: 'Tutor AI tidak dapat dihubungi buat masa ini. Sila tanya soalan anda sekali lagi sebentar lagi.'
+};
+
+function buildGroundedTutorFallback(chunks, langCode = 'en') {
+  const best = (Array.isArray(chunks) ? chunks : []).find(c => {
+    const text = c?.semanticSummary || c?.chunkText || c?.text || '';
+    return String(text).trim().length > 40 && !isBinaryNoiseText(String(text));
+  });
+  // Course chunks are stored in the source language, so only reuse them for English replies.
+  if (best && langCode === 'en') {
+    const text = stripSlidePlaceholders(String(best.semanticSummary || best.chunkText || best.text))
+      .replace(/\s+/g, ' ')
+      .trim();
+    const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+    return `Here is what the course material says: ${sentences.slice(0, 3).join(' ').trim()}`;
+  }
+  return TUTOR_RETRY_NOTICE[langCode] || TUTOR_RETRY_NOTICE.en;
+}
+
 router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
   try {
     let { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
@@ -2958,7 +3248,7 @@ router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
     if (!course) {
       course = {
         id: req.params.id,
-        title: req.body.courseTitle || req.body.lessonTitle || 'Safety & Operations Course',
+        title: req.body.courseTitle || req.body.lessonTitle || 'this course',
         description: req.body.currentConcept || '',
         curriculum: null
       };
@@ -3062,7 +3352,7 @@ router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
       : message;
     let chunks = [];
     try {
-      chunks = await vectorChunkService.querySimilarChunks(targetPrisma, course.id, ragQuery, 3, {
+      chunks = await vectorChunkService.querySimilarChunks(targetPrisma, course.id, ragQuery, aiConfig.tutor.ragTopK, {
         lessonTitle: effectiveLessonTitle,
         topicFilter: effectiveLessonTitle,
         sourceSlides: activeLessonSlides
@@ -3089,12 +3379,11 @@ router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
       lessonExplanationText ? `Previous Teaching Explanation:\n${String(lessonExplanationText).slice(0, 600)}` : ''
     ].filter(Boolean).join('\n');
     const compactGroundedContext = hasCourseMaterial
-      ? `${lessonSpecificContext ? lessonSpecificContext + '\n\n' : ''}${ragContext.groundedContext || ''}`.slice(0, 2200)
+      ? `${lessonSpecificContext ? lessonSpecificContext + '\n\n' : ''}${ragContext.groundedContext || ''}`.slice(0, aiConfig.tutor.contextChars)
       : 'NO_COURSE_MATERIAL_AVAILABLE: The uploaded course does not contain verified content for this query.';
 
-    const systemPrompt = `/no_think
-You are ${aiTutorName}, an expert, supportive classroom teacher delivering instruction for the course "${course.title}".
-Your goal is to explain concepts clearly, warmly, and concisely to students, prioritizing workplace safety and practical understanding.
+    const systemPrompt = `You are ${aiTutorName}, an expert, supportive classroom teacher delivering instruction for the course "${course.title}".
+Your goal is to explain concepts clearly, warmly, and concisely to students, prioritizing practical understanding of this course's material.
 
 PROFESSIONAL TEACHING GUIDELINES:
 1. Speak in a warm, encouraging, authoritative human teacher voice.
@@ -3112,8 +3401,7 @@ PROFESSIONAL TEACHING GUIDELINES:
       .replace(/\s+/g, ' ')
       .trim();
 
-    const userPrompt = `/no_think
-COURSE KNOWLEDGE CONTEXT:
+    const userPrompt = `COURSE KNOWLEDGE CONTEXT:
 ${compactGroundedContext}
 
 Active Lesson: ${lessonTitle || 'Core Curriculum'}
@@ -3124,18 +3412,18 @@ Deliver your expert teacher explanation in ${targetLanguage} (2 to 3 spoken sent
 
     const llmChatStartTime = Date.now();
     let cancellationReason = null;
-    const modelName = process.env.SKILLBRIDGE_MODEL || 'qwen3.5:9b';
+    const modelName = aiConfig.chatModel || 'gateway-default';
 
     let reply;
     let tutorTimer;
     try {
-      // 45-second timeout to accommodate Qwen inference while staying safely within 60s Nginx/frontend timeouts
+      // LLM_TUTOR_TIMEOUT_MS: keep below the Nginx/frontend request timeout.
       const llmPromise = aiService._callLLM(systemPrompt, userPrompt, false, conversationHistory || [], {
         signal: req.abortController?.signal,
-        timeoutMs: 45000
+        timeoutMs: aiConfig.tutor.timeoutMs
       });
       const timeoutPromise = new Promise((_, reject) => {
-        tutorTimer = setTimeout(() => reject(new Error('Tutor voice latency threshold reached (45s).')), 45000);
+        tutorTimer = setTimeout(() => reject(new Error(`Tutor latency threshold reached (${aiConfig.tutor.timeoutMs}ms).`)), aiConfig.tutor.timeoutMs);
       });
       reply = await Promise.race([llmPromise, timeoutPromise]);
       const llmChatDuration = Date.now() - llmChatStartTime;
@@ -3167,17 +3455,8 @@ Deliver your expert teacher explanation in ${targetLanguage} (2 to 3 spoken sent
         cancellationReason
       }));
 
-      // High-quality conversational fallbacks per language — NEVER raw slide OCR or PPT dumps
-      const FALLBACK_TUTOR_REPLIES = {
-        te: 'ఈ అంశం గురించి మీ ప్రశ్నకు ధన్యవాదాలు. పని ప్రదేశంలో భద్రతా నిబంధనలను పాటించడం మరియు తగిన రక్షణ పరికరాలను ధరించడం ప్రమాదాల నుండి మిమ్మల్ని రక్షిస్తుంది.',
-        ta: 'இந்த தலைப்பு பற்றிய உங்கள் கேள்விக்கு நன்றி. பணியிடத்தில் பாதுகாப்பு விதிகளைப் பின்பற்றுவதும் சரியான பாதுகாப்பு உபகரணங்களை அணிவதும் உங்களை விபத்துகளிலிருந்து பாதுகாக்கும்.',
-        hi: 'इस विषय पर आपके प्रश्न के लिए धन्यवाद। कार्यस्थल पर सुरक्षा नियमों का पालन करना और आवश्यक सुरक्षा उपकरण पहनना दुर्घटनाओं से बचाता है।',
-        bn: 'এই বিষয়ে আপনার প্রশ্নের জন্য ধন্যবাদ। কর্মক্ষেত্রে সুরক্ষা নিয়মাবলী মেনে চলা এবং যথাযথ সুরক্ষা সরঞ্জাম পরিধান করা আপনাকে বিপদমুক্ত রাখবে।',
-        zh: '感谢您的提问。在工作现场，严格遵守操作规范并正确穿戴安全防护装备，是保障人身安全的关键。',
-        ms: 'Terima kasih atas soalan anda. Di tempat kerja, mematuhi peraturan keselamatan dan memakai peralatan perlindungan yang betul adalah penting untuk mengelakkan kemalangan.',
-        en: 'Thank you for asking. On the work site, always ensure you follow the standard operating procedures and wear the required protective equipment to stay safe.'
-      };
-      reply = FALLBACK_TUTOR_REPLIES[targetLangInfo.code] || FALLBACK_TUTOR_REPLIES.en;
+      // LLM unavailable: answer from this course's own retrieved material instead of a canned lecture.
+      reply = buildGroundedTutorFallback(chunks, targetLangInfo.code);
     } finally {
       if (tutorTimer) clearTimeout(tutorTimer);
     }
@@ -3449,7 +3728,7 @@ router.post('/transcribe', authenticateToken, upload.single('file'), async (req,
 
     const gatewayUrl = getPythonServiceUrl();
     const gatewayApiKey = getGatewayApiKey();
-    const WHISPER_SERVER_URL = process.env.WHISPER_SERVER_URL || 'http://localhost:9000';
+    const WHISPER_SERVER_URL = aiConfig.whisperServerUrl;
     console.log(`[Whisper Flow] Transcribing audio file: ${req.file.originalname || 'voice.webm'} (${req.file.size} bytes, targetLang: ${targetLangCode || 'auto'})...`);
 
     // 1. Try Python AI Microservice (Central AI Gateway or Whisper service)
@@ -3502,8 +3781,8 @@ router.post('/transcribe', authenticateToken, upload.single('file'), async (req,
       console.warn(`[Whisper Flow] Python AI Service notice: ${mapped}. Trying Docker container...`);
     }
 
-    // 2. Try Docker Whisper Container (onerahmet/openai-whisper-asr-webservice) on port 9000
-    try {
+    // 2. Try a Whisper ASR container, only when WHISPER_SERVER_URL is set
+    if (WHISPER_SERVER_URL) try {
       const form = new FormData();
       form.append('audio_file', req.file.buffer, {
         filename: req.file.originalname || 'voice.webm',
@@ -3532,10 +3811,10 @@ router.post('/transcribe', authenticateToken, upload.single('file'), async (req,
     }
 
     // 3. Fallback to Primary OpenAI Audio Transcription Service
-    const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL || process.env.AI_BASE_URL || 'https://api.openai.com/v1';
-    const OPENAI_API_KEY = process.env.OPENAI_API_KEY || process.env.AI_API_KEY || '';
+    const OPENAI_BASE_URL = aiConfig.openai.baseUrl;
+    const OPENAI_API_KEY = aiConfig.openai.apiKey;
 
-    if (!OPENAI_API_KEY) {
+    if (!openAiReady('stt')) {
       return res.json({
         text: '',
         detectedLanguage: targetLangCode || 'en',
@@ -3549,7 +3828,7 @@ router.post('/transcribe', authenticateToken, upload.single('file'), async (req,
       filename: req.file.originalname || 'voice.webm',
       contentType: req.file.mimetype || 'audio/webm'
     });
-    form.append('model', 'whisper-1');
+    form.append('model', aiConfig.openai.sttModel);
     if (targetLangCode) {
       form.append('language', targetLangCode);
     }

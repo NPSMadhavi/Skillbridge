@@ -19,21 +19,21 @@ export const resolveTenant = async (req, res, next) => {
     let rawTenant = null;
     let verifiedUser = null;
     const authHeader = req.headers['authorization'];
+    const tokenStr = (authHeader && authHeader.startsWith('Bearer '))
+      ? authHeader.slice(7).trim()
+      : (req.method === 'GET' && req.query?.token ? String(req.query.token).trim() : null);
 
-    // 1. If an Authorization Bearer token is provided, verify its signature strictly
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const tokenStr = authHeader.slice(7).trim();
-      if (tokenStr) {
-        try {
-          verifiedUser = jwt.verify(tokenStr, JWT_SECRET);
-          if (verifiedUser && verifiedUser.tenantCode) {
-            rawTenant = verifiedUser.tenantCode;
-            req.user = verifiedUser; // Attach verified user early
-          }
-        } catch (tokenErr) {
-          // Token signature failed or expired; do not trust unverified claims
-          console.warn(`[TenantMiddleware] Bearer token verification failed: ${tokenErr.message}`);
+    // 1. If an Authorization Bearer token (or GET ?token=) is provided, verify its signature strictly
+    if (tokenStr) {
+      try {
+        verifiedUser = jwt.verify(tokenStr, JWT_SECRET);
+        if (verifiedUser && verifiedUser.tenantCode) {
+          rawTenant = verifiedUser.tenantCode;
+          req.user = verifiedUser; // Attach verified user early
         }
+      } catch (tokenErr) {
+        // Token signature failed or expired; do not trust unverified claims
+        console.warn(`[TenantMiddleware] Token verification failed: ${tokenErr.message}`);
       }
     }
 

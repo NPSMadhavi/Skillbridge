@@ -13,6 +13,7 @@ import ttsRoutes from './routes/tts.js';
 import superAdminRoutes from './routes/superAdmin.js';
 import assistantRoutes from './routes/assistantRoutes.js';
 import voiceRoutes from './routes/voiceRoutes.js';
+import videosRoutes from './routes/videos.js';
 import {
   getGatewayBaseUrl,
   getPythonServiceUrl,
@@ -30,6 +31,7 @@ import { tenantService } from './services/tenantService.js';
 import { ensureMasterDatabase } from './services/masterDatabaseService.js';
 import { runDailyBackup } from './scripts/daily_backup.js';
 import { runStartupDiagnostics } from './services/diagnosticService.js';
+import { getAiConfigWarnings } from './config/aiConfig.js';
 import { requestTelemetryMiddleware } from './middleware/requestTelemetry.js';
 
 // Auto-detect development mode from npm script, runner, or flag
@@ -146,34 +148,64 @@ app.use((req, res, next) => {
 // CORS & BODY PARSING
 // ============================================================
 
-// Allowed production and local origins
-const ALLOWED_ORIGINS = [
-  'https://brutallyhired.com',
-  'https://www.brutallyhired.com',
-  'http://localhost:5173',
-  'http://localhost:5000',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:5000'
-];
+// Allowed origins: FRONTEND_URL and APP_URL (with and without "www."), plus the
+// comma-separated CORS_ALLOWED_ORIGINS. An entry like "*.example.com" allows its subdomains.
+function originVariants(value) {
+  try {
+    const u = new URL(String(value).trim());
+    const bare = u.hostname.replace(/^www\./, '');
+    const port = u.port ? `:${u.port}` : '';
+    return [`${u.protocol}//${bare}${port}`, `${u.protocol}//www.${bare}${port}`];
+  } catch (_) {
+    return [];
+  }
+}
+const corsEntries = [
+  process.env.FRONTEND_URL,
+  process.env.APP_FRONTEND_URL,
+  process.env.APP_URL,
+  ...String(process.env.CORS_ALLOWED_ORIGINS || '').split(',')
+].map(v => String(v || '').trim()).filter(Boolean);
+const ALLOWED_ORIGINS = corsEntries.filter(v => !v.startsWith('*.')).flatMap(originVariants);
+const ALLOWED_DOMAIN_SUFFIXES = corsEntries.filter(v => v.startsWith('*.')).map(v => v.slice(1).toLowerCase());
+if (IS_PROD && ALLOWED_ORIGINS.length === 0) {
+  console.warn('[CORS] No FRONTEND_URL, APP_URL or CORS_ALLOWED_ORIGINS set: cross-origin browser requests will be refused.');
+}
 
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    if (
-      ALLOWED_ORIGINS.includes(origin) ||
-      origin.endsWith('.brutallyhired.com') ||
-      origin.includes('localhost') ||
-      origin.includes('127.0.0.1') ||
-      !IS_PROD
-    ) {
-      return callback(null, true);
-    }
-    return callback(new Error(`CORS origin "${origin}" not allowed by policy`));
-  },
+const CORS_OPTIONS_BASE = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-tenant-id', 'x-company-code', 'x-admin-password', 'X-Requested-With', 'Accept', 'Origin']
+};
+
+function isOriginAllowed(origin, req) {
+  if (!origin) return true;
+  // Same site: the frontend is served by this backend, so its origin is the request host.
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const requestHosts = [req.headers['x-forwarded-host'], req.headers.host]
+      .filter(Boolean)
+      .flatMap(h => String(h).split(','))
+      .map(h => h.trim().toLowerCase());
+    if (requestHosts.includes(originHost)) return true;
+  } catch (_) {
+    return false;
+  }
+  return (
+    ALLOWED_ORIGINS.includes(origin) ||
+    ALLOWED_DOMAIN_SUFFIXES.some(suffix => origin.toLowerCase().endsWith(suffix)) ||
+    origin.includes('localhost') ||
+    origin.includes('127.0.0.1') ||
+    !IS_PROD
+  );
+}
+
+app.use(cors((req, callback) => {
+  const origin = req.headers.origin;
+  if (isOriginAllowed(origin, req)) {
+    return callback(null, { ...CORS_OPTIONS_BASE, origin: true });
+  }
+  return callback(new Error(`CORS origin "${origin}" not allowed by policy`));
 }));
 app.options('*', cors());
 
@@ -229,6 +261,7 @@ app.use('/api/v1/super-admin', superAdminRoutes);
 app.use('/api/v1/auth', resolveTenant, authRoutes);
 app.use('/api/v1/admin', resolveTenant, adminRoutes);
 app.use('/api/v1/courses', resolveTenant, coursesRoutes);
+app.use('/api/v1', resolveTenant, videosRoutes);
 app.use('/api/v1/tts', ttsRoutes);
 
 // Dynamic Voice Assistant & Dynamic Wake-Word APIs
@@ -246,7 +279,7 @@ app.get('/api/health', async (req, res) => {
     await prisma.$queryRaw`SELECT 1`;
     const host = req.headers.host || '';
     const proto = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
-    const computedAppUrl = process.env.APP_URL || (host ? `${proto}://${host}` : (IS_PROD ? 'https://brutallyhired.com/' : `http://localhost:${PORT}`));
+    const computedAppUrl = process.env.APP_URL || (host ? `${proto}://${host}` : `http://localhost:${PORT}`);
 
     res.json({
       status: 'ok',
@@ -352,6 +385,9 @@ const server = app.listen(PORT, async () => {
   // Execute comprehensive startup diagnostics across all subsystems
   try {
     await runStartupDiagnostics({ port: PORT, isProduction: IS_PROD });
+    for (const warning of getAiConfigWarnings()) {
+      console.warn(`[AI Config] ${warning}`);
+    }
   } catch (diagErr) {
     console.warn('[Startup Diagnostics] Notice running diagnostics:', diagErr.message);
   }

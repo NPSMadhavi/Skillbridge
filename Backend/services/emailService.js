@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { getFrontendUrl } from '../config/aiConfig.js';
 
 let transporter = null;
 
@@ -69,7 +70,7 @@ export async function sendCompanyAdminCredentials({
   companyName,
   slug,
   password,
-  loginUrl = `${(process.env.APP_FRONTEND_URL || process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? 'https://brutallyhired.com' : 'http://localhost:5173')).replace(/\/+$/, '')}/admin/login`
+  loginUrl = `${getFrontendUrl()}/admin/login`
 }) {
   try {
     const mailTransporter = await getTransporter();

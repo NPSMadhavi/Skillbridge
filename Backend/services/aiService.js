@@ -12,6 +12,7 @@ import {
   cleanUnsupportedWords
 } from '../utils/contentQuality.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
+import aiConfig, { openAiReady } from '../config/aiConfig.js';
 
 dotenv.config();
 
@@ -95,15 +96,15 @@ class AIService {
         }
       } catch (_) {
         if (!activeModel) {
-          activeModel = process.env.OLLAMA_MODEL || 'qwen3.5:9b';
+          activeModel = aiConfig.chatModel || null;
           modelDetails = activeModel;
         }
       }
 
       return {
         ...healthData,
-        model: activeModel || 'qwen3.5:9b',
-        modelDetails: modelDetails || activeModel || 'qwen3.5:9b'
+        model: activeModel || aiConfig.chatModel || 'unknown',
+        modelDetails: modelDetails || activeModel || aiConfig.chatModel || 'unknown'
       };
     } catch (error) {
       const mapped = formatGatewayError(error);
@@ -162,6 +163,19 @@ class AIService {
     return message;
   }
 
+  /**
+   * Removes reasoning that some gateways return inline: Qwen <think> blocks and
+   * gpt-oss harmony channels (analysis ... final).
+   */
+  _stripReasoning(text) {
+    let out = String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const finalMarker = out.match(/<\|channel\|>\s*final\s*<\|message\|>/i);
+    if (finalMarker) {
+      out = out.slice(finalMarker.index + finalMarker[0].length);
+    }
+    return out.replace(/<\|(?:start|end|return|channel|message)\|>/gi, '').trim();
+  }
+
   _gatewayUnavailableError(status = 503) {
     const err = new Error('The AI tutor is temporarily unavailable. Please try again in a moment.');
     err.status = status;
@@ -169,11 +183,11 @@ class AIService {
   }
 
   async _callOpenAIFallback(systemPrompt, userPrompt, jsonMode = false, conversationHistory = []) {
-    const apiKey = (process.env.OPENAI_API_KEY || '').trim();
-    if (!apiKey) {
+    if (!openAiReady('chat')) {
+      console.warn('[AIService] OpenAI fallback needs OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL.');
       return null;
     }
-    const model = (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
+    const { apiKey, baseUrl, chatModel: model } = aiConfig.openai;
     const messages = [];
     if (systemPrompt) {
       messages.push({ role: 'system', content: systemPrompt });
@@ -201,12 +215,12 @@ class AIService {
     }
 
     console.log(`[AIService] Opt-in OpenAI chat fallback (${model}).`);
-    const resp = await axios.post('https://api.openai.com/v1/chat/completions', payload, {
+    const resp = await axios.post(`${baseUrl}/chat/completions`, payload, {
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'Content-Type': 'application/json'
       },
-      timeout: 30000
+      timeout: aiConfig.chatTimeoutMs
     });
     const text = resp.data?.choices?.[0]?.message?.content;
     if (typeof text === 'string' && text.trim()) {
@@ -216,12 +230,15 @@ class AIService {
   }
 
   /**
-   * Calls local Ollama running Qwen (e.g. qwen2.5, qwen, or custom model).
-   * POST ${OLLAMA_BASE_URL}/api/chat
+   * Calls an Ollama server directly (optional fallback).
+   * POST ${OLLAMA_BASE_URL}/api/chat with OLLAMA_MODEL (defaults to LLM_CHAT_MODEL).
    */
   async _callOllama(systemPrompt, userPrompt, jsonMode = false, conversationHistory = []) {
-    const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL || 'http://localhost:11434').replace(/\/+$/, '');
-    const model = (process.env.OLLAMA_MODEL || 'qwen2.5:latest').trim();
+    const { baseUrl: ollamaBaseUrl, model } = aiConfig.ollama;
+    if (!ollamaBaseUrl || !model) {
+      console.warn('[AIService] Ollama fallback needs OLLAMA_BASE_URL and OLLAMA_MODEL (or LLM_CHAT_MODEL).');
+      return null;
+    }
 
     const messages = [];
     if (systemPrompt) {
@@ -244,8 +261,9 @@ class AIService {
       model,
       messages,
       stream: false,
+      think: aiConfig.reasoningEffort,
       options: {
-        temperature: 0.3
+        temperature: aiConfig.temperature
       }
     };
     if (jsonMode) {
@@ -253,13 +271,13 @@ class AIService {
     }
 
     const resp = await axios.post(`${ollamaBaseUrl}/api/chat`, payload, {
-      timeout: jsonMode ? 60000 : 25000,
+      timeout: jsonMode ? aiConfig.jsonTimeoutMs : aiConfig.chatTimeoutMs,
       headers: { 'Content-Type': 'application/json' }
     });
 
     const reply = resp.data?.message?.content;
     if (typeof reply === 'string' && reply.trim()) {
-      console.log(`[AIService] Successfully generated response via Ollama Qwen (${model}).`);
+      console.log(`[AIService] Successfully generated response via Ollama (${model}).`);
       return reply.trim();
     }
     return null;
@@ -289,33 +307,41 @@ class AIService {
     }
 
     let message = this._buildGatewayMessage('', userPrompt, false, conversationHistory);
-    if (message.length > 20000) {
-      message = message.slice(0, 20000);
+    if (message.length > aiConfig.maxPromptChars) {
+      message = message.slice(0, aiConfig.maxPromptChars);
     }
     if (!message.trim()) {
       throw this._gatewayUnavailableError(503);
     }
 
-    const defaultModel = process.env.SKILLBRIDGE_MODEL || 'qwen3.5:9b';
+    // gpt-oss always reasons; the gateway takes think (bool) + reasoning_effort (low|medium|high)
+    // and passes the level to Ollama. "Reasoning: <level>" in the system prompt is the harmony hint.
+    const effort = aiConfig.reasoningEffort;
+    if (effort) systemParts.unshift(`Reasoning: ${effort}`);
+
     const payload = {
-      model: defaultModel,
       message,
-      think: false,
-      temperature: options.temperature ?? (jsonMode ? 0.1 : 0.2)
+      think: Boolean(effort),
+      ...(effort ? { reasoning_effort: effort } : {}),
+      temperature: options.temperature ?? (jsonMode ? Math.min(0.1, aiConfig.temperature) : aiConfig.temperature)
     };
+    // Without LLM_CHAT_MODEL the gateway uses its own default model.
+    if (aiConfig.chatModel) payload.model = aiConfig.chatModel;
     const systemPromptText = systemParts.join('\n\n').trim();
     if (systemPromptText) payload.system_prompt = systemPromptText;
 
-    // Suppress Qwen 3.5 deep-reasoning tokens for high-speed voice and chat (< 2s response time)
-    if (!payload.message.startsWith('/no_think')) {
-      payload.message = `/no_think\n${payload.message}`;
-    }
-    if (payload.system_prompt && !payload.system_prompt.startsWith('/no_think')) {
-      payload.system_prompt = `/no_think\n${payload.system_prompt}`;
+    // Qwen 3.x only: a "/no_think" prefix disables its reasoning. Off by default (gpt-oss ignores it).
+    if (aiConfig.noThinkPrefix) {
+      if (!payload.message.startsWith('/no_think')) {
+        payload.message = `/no_think\n${payload.message}`;
+      }
+      if (payload.system_prompt && !payload.system_prompt.startsWith('/no_think')) {
+        payload.system_prompt = `/no_think\n${payload.system_prompt}`;
+      }
     }
 
     const started = Date.now();
-    const timeout = options.timeoutMs || (jsonMode ? 35000 : 25000);
+    const timeout = options.timeoutMs || (jsonMode ? aiConfig.jsonTimeoutMs : aiConfig.chatTimeoutMs);
     if (options.signal?.aborted) {
       const preAborted = new Error('Client request already closed before gateway call.');
       preAborted.code = 'ERR_CANCELED';
@@ -363,7 +389,7 @@ class AIService {
 
       const model = response.data?.model || 'unknown';
       console.log(`[AIService] Gateway chat served by ${model} in ${Date.now() - started}ms.`);
-      return text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      return this._stripReasoning(text);
     } catch (error) {
       if (axios.isCancel(error) || error.name === 'CanceledError' || error.code === 'ERR_CANCELED') {
         console.warn(`[AIService] Gateway request canceled by client or timeout after ${Date.now() - started}ms.`);
@@ -389,7 +415,7 @@ class AIService {
       console.warn(`[AIService] Central gateway chat unavailable (${status}).`);
     }
 
-    if (this._envFlag('SKILLBRIDGE_LLM_ALLOW_OLLAMA')) {
+    if (aiConfig.ollama.enabled) {
       try {
         const ollamaResult = await this._callOllama(systemPrompt, userPrompt, jsonMode, conversationHistory);
         if (ollamaResult) return ollamaResult;
@@ -398,7 +424,7 @@ class AIService {
       }
     }
 
-    if (this._envFlag('SKILLBRIDGE_LLM_ALLOW_OPENAI')) {
+    if (aiConfig.openai.enabled) {
       try {
         const fallbackResult = await this._callOpenAIFallback(systemPrompt, userPrompt, jsonMode, conversationHistory);
         if (fallbackResult) return fallbackResult;
@@ -563,8 +589,7 @@ ${context ? `Relevant context: ${context.slice(0, 3000)}` : ''}`;
       .filter(t => t && !isBinaryNoiseText(t))
       .join('; ') || '';
 
-    const systemPrompt = `/no_think
-You are SkillBridge AI Tutor (ARIA), a professional human master teacher delivering an engaging, supportive classroom lesson.
+    const systemPrompt = `You are SkillBridge AI Tutor (ARIA), a professional human master teacher delivering an engaging, supportive classroom lesson.
 Deliver your teaching with a natural, warm, human-like voice, clear pronunciation, and a comfortable, consistent teaching pace.
 
 CLASSROOM TEACHING & SAFETY RULES:
@@ -775,8 +800,7 @@ Deliver your instructional lecture for this slide.`;
     const context = summaryItems.join('\n').slice(0, 5800);
     if (!context.trim()) return null;
 
-    const systemPrompt = `/no_think
-You are an expert curriculum designer for SkillBridge.
+    const systemPrompt = `You are an expert curriculum designer for SkillBridge.
 Group the provided document slides/pages into logical topic-based modules and lessons (e.g., PPE, Driver Wellness, Vehicle Checks, Trailer Operations, Load Securing — NEVER repeat generic slide banners like "Safe Work Procedures" as multiple lesson titles).
 Every lesson title MUST be unique and describe the specific topic taught in those pages.
 Cover all slides/pages in document order.
@@ -786,7 +810,7 @@ Return ONLY valid JSON matching this exact schema:
     const userPrompt = `Document: ${title || cleanFileStem(fileName)}\n\nExtracted Content:\n${context}`;
 
     try {
-      const raw = await this._callGateway(systemPrompt, userPrompt, true, [], { timeoutMs: 25000 });
+      const raw = await this._callGateway(systemPrompt, userPrompt, true, [], { timeoutMs: aiConfig.jsonTimeoutMs });
       const parsed = this._parseJsonObject(raw);
       if (!parsed || !Array.isArray(parsed.modules) || parsed.modules.length === 0) return null;
 
@@ -1173,7 +1197,7 @@ Return ONLY JSON:
 
   /**
    * Generates a single vector embedding using Central AI Gateway,
-   * falling back to OpenAI text-embedding-3-small, and finally to local 768-d hash embedding.
+   * falling back to the optional OpenAI-compatible embeddings (OPENAI_EMBEDDING_MODEL), and finally to local 768-d hash embedding.
    */
   async getEmbedding(text, dimensions = 768) {
     if (!text || !text.trim()) return null;
@@ -1187,7 +1211,7 @@ Return ONLY JSON:
         dimensions: dimensions
       }, {
         headers: this.getGatewayHeaders({ 'Content-Type': 'application/json' }),
-        timeout: 15000
+        timeout: aiConfig.embedding.timeoutMs
       });
       const data = response.data;
       const embedding = data?.embeddings?.[0] || data?.embedding || data?.data?.[0]?.embedding || (Array.isArray(data) && typeof data[0] === 'number' ? data : null);
@@ -1203,18 +1227,17 @@ Return ONLY JSON:
       return this._localHashEmbedding(text, dimensions);
     }
 
-    const apiKey = process.env.OPENAI_API_KEY || process.env.AI_API_KEY || '';
-    const baseUrl = process.env.OPENAI_BASE_URL || process.env.AI_BASE_URL || 'https://api.openai.com/v1';
+    const { apiKey, baseUrl, embeddingModel } = aiConfig.openai;
 
-    if (!apiKey) {
+    if (!openAiReady('embedding')) {
       this._openaiEmbedUnavailable = true;
-      console.warn('[AIService] OPENAI_API_KEY is not configured for embeddings. Using local 768-d embeddings.');
+      console.warn('[AIService] OpenAI embedding fallback not configured (OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_EMBEDDING_MODEL). Using local hash embeddings.');
       return this._localHashEmbedding(text, dimensions);
     }
 
     try {
       const response = await axios.post(`${baseUrl}/embeddings`, {
-        model: 'text-embedding-3-small',
+        model: embeddingModel,
         input: text.slice(0, 8000),
         dimensions: dimensions
       }, {
@@ -1242,7 +1265,7 @@ Return ONLY JSON:
 
     // 1. Primary: Central AI Gateway batch embeddings in batches of 32
     const gatewayUrl = this.getPythonServiceBaseUrl();
-    const BATCH_SIZE = 32;
+    const BATCH_SIZE = aiConfig.embedding.batchSize;
     try {
       const allVectors = [];
       for (let i = 0; i < cleanInputs.length; i += BATCH_SIZE) {
@@ -1253,7 +1276,7 @@ Return ONLY JSON:
           dimensions: dimensions
         }, {
           headers: this.getGatewayHeaders({ 'Content-Type': 'application/json' }),
-          timeout: 30000
+          timeout: aiConfig.embedding.timeoutMs
         });
         const data = response.data;
         let vectors = null;
@@ -1283,18 +1306,17 @@ Return ONLY JSON:
       return cleanInputs.map(t => this._localHashEmbedding(t, dimensions));
     }
 
-    const apiKey = process.env.OPENAI_API_KEY || process.env.AI_API_KEY || '';
-    const baseUrl = process.env.OPENAI_BASE_URL || process.env.AI_BASE_URL || 'https://api.openai.com/v1';
+    const { apiKey, baseUrl, embeddingModel } = aiConfig.openai;
 
-    if (!apiKey) {
+    if (!openAiReady('embedding')) {
       this._openaiEmbedUnavailable = true;
-      console.warn('[AIService] OPENAI_API_KEY is not configured for batch embeddings. Using local 768-d embeddings.');
+      console.warn('[AIService] OpenAI embedding fallback not configured (OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_EMBEDDING_MODEL). Using local hash embeddings.');
       return cleanInputs.map(t => this._localHashEmbedding(t, dimensions));
     }
 
     try {
       const response = await axios.post(`${baseUrl}/embeddings`, {
-        model: 'text-embedding-3-small',
+        model: embeddingModel,
         input: cleanInputs,
         dimensions: dimensions
       }, {
@@ -1453,7 +1475,7 @@ CRITICAL ARCHITECTURE RULES (MEANING-BASED CHUNKING):
     const userPrompt = `Document Filename: ${fileName}\nDocument Format: ${fileType.toUpperCase()}\nDocument Content:\n\n${docContext}`;
 
     try {
-      const aiResponse = await this._callLLM(systemPrompt, userPrompt, true, [], options);
+      const aiResponse = await this._callLLM(systemPrompt, userPrompt, true, [], { timeoutMs: aiConfig.jsonTimeoutMs });
       const parsed = this._parseJsonObject(aiResponse);
 
       if (parsed && Array.isArray(parsed.chunks) && parsed.chunks.length > 0) {

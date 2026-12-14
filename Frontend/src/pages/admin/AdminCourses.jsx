@@ -34,6 +34,13 @@ const AdminCourses = () => {
   const [viewingCourse, setViewingCourse] = useState(null)
   const [viewDetailsLoading, setViewDetailsLoading] = useState(false)
 
+  // Multilingual AI Avatar Video Generation state
+  const [videoStatus, setVideoStatus] = useState(null)
+  const [videoGenerating, setVideoGenerating] = useState(false)
+  const [videoAvatarProfile, setVideoAvatarProfile] = useState('female_teacher_01')
+  const [videoLayout, setVideoLayout] = useState('avatar_with_slides')
+  const [videoLanguages, setVideoLanguages] = useState(['en', 'te', 'ta', 'bn', 'hi'])
+
 
   const totalPages = Math.max(1, Math.ceil(coursesList.length / pageSize))
 
@@ -85,15 +92,100 @@ const AdminCourses = () => {
 
   const handleOpenView = async (course) => {
     setViewingCourse(course)
+    setVideoStatus(course?.curriculum?.videoGeneration || null)
     setViewDetailsLoading(true)
     try {
       const detailed = await api.getCourseDetail(course.id)
-      if (detailed) setViewingCourse(detailed)
+      if (detailed) {
+        setViewingCourse(detailed)
+        setVideoStatus(detailed?.curriculumData?.videoGeneration || detailed?.curriculum?.videoGeneration || null)
+      }
+      const vRes = await api.getCourseVideos(course.id).catch(() => null)
+      if (vRes?.videoGeneration) {
+        setVideoStatus({
+          ...vRes.videoGeneration,
+          outputs: vRes.videos || vRes.videoGeneration.outputs || [],
+        })
+      }
     } catch (err) {
       console.warn('[AdminCourses] Detailed view fetch notice:', err.message)
     } finally {
       setViewDetailsLoading(false)
     }
+  }
+
+  useEffect(() => {
+    if (!viewingCourse?.id) return
+    const st = String(videoStatus?.status || '').toUpperCase()
+    if (!st || st === 'NOT_STARTED' || st === 'COMPLETED' || st === 'FAILED' || st === 'CANCELLED') return
+
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.getCourseVideos(viewingCourse.id)
+        if (res?.videoGeneration) {
+          setVideoStatus({
+            ...res.videoGeneration,
+            outputs: res.videos || res.videoGeneration.outputs || [],
+          })
+          const nextSt = String(res.videoGeneration.status || '').toUpperCase()
+          if (nextSt === 'COMPLETED') {
+            toast.success('Multilingual AI Avatar videos are ready!')
+            fetchCourses()
+          } else if (nextSt === 'FAILED') {
+            toast.error(res.videoGeneration.error || 'Video generation failed.')
+          }
+        }
+      } catch (_) {}
+    }, 4000)
+
+    return () => clearInterval(timer)
+  }, [viewingCourse?.id, videoStatus?.status])
+
+  const handleGenerateVideos = async () => {
+    if (!viewingCourse?.id) return
+    if (!videoLanguages.length) {
+      toast.warning('Select at least one language for video generation.')
+      return
+    }
+    setVideoGenerating(true)
+    try {
+      const res = await api.generateCourseVideos(viewingCourse.id, {
+        languages: videoLanguages,
+        avatarProfile: videoAvatarProfile,
+        layout: videoLayout,
+      })
+      setVideoStatus({
+        status: res.status || 'QUEUED',
+        progress: 5,
+        languages: res.languages || videoLanguages,
+        avatarProfile: res.avatarProfile || videoAvatarProfile,
+        layout: res.layout || videoLayout,
+      })
+      toast.info('AI Avatar video generation queued in background.')
+    } catch (err) {
+      toast.error(err.message || 'Failed to start video generation.')
+    } finally {
+      setVideoGenerating(false)
+    }
+  }
+
+  const handleDeleteVideos = async () => {
+    if (!viewingCourse?.id) return
+    if (!window.confirm('Delete all generated AI videos for this course?')) return
+    try {
+      await api.deleteCourseVideos(viewingCourse.id)
+      setVideoStatus({ status: 'NOT_STARTED', progress: 0, videos: {} })
+      toast.success('Generated course videos removed.')
+      fetchCourses()
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete course videos.')
+    }
+  }
+
+  const toggleVideoLanguage = (code) => {
+    setVideoLanguages((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    )
   }
 
 
@@ -316,6 +408,12 @@ const AdminCourses = () => {
                     <p className="text-xs text-muted leading-relaxed flex-1 line-clamp-3">
                       {course.description}
                     </p>
+                    {course.curriculum?.videoGeneration?.status === 'COMPLETED' && (
+                      <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-500 w-fit">
+                        <span>🎬</span>
+                        <span>AI Video Ready ({Object.keys(course.curriculum.videoGeneration.videos || {}).length} langs)</span>
+                      </div>
+                    )}
                     <div className="mt-4 border-t border-line pt-4 flex items-center justify-end text-xs">
                       <div className="flex items-center gap-1.5">
                         <button
@@ -750,7 +848,148 @@ const AdminCourses = () => {
                 }
 
                 return (
-                  <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+                  <div className="space-y-4">
+                    {/* Multilingual AI Avatar Video Generation Panel */}
+                    <div className="rounded-xl border border-line bg-ink/60 p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-fg flex items-center gap-1.5">
+                            <span>🎬</span>
+                            <span>Multilingual AI Avatar Video</span>
+                          </p>
+                          <p className="text-[11px] text-muted">
+                            Generate MP4 lessons with Microsoft Neural voice &amp; subtitles
+                          </p>
+                        </div>
+                        <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                          videoStatus?.status === 'COMPLETED'
+                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                            : videoStatus?.status === 'FAILED'
+                            ? 'bg-danger/15 text-danger border border-danger/30'
+                            : (videoStatus?.status === 'QUEUED' || videoStatus?.status === 'PROCESSING')
+                            ? 'bg-sky/15 text-sky border border-sky/30'
+                            : 'bg-panel text-muted border border-line'
+                        }`}>
+                          {videoStatus?.status || 'NOT_STARTED'}
+                        </span>
+                      </div>
+
+                      {(() => {
+                        const st = String(videoStatus?.status || '').toUpperCase()
+                        const isActive = st && st !== 'NOT_STARTED' && st !== 'COMPLETED' && st !== 'FAILED' && st !== 'CANCELLED'
+                        if (!isActive) return null
+                        return (
+                          <div className="space-y-1">
+                            <div className="h-1.5 w-full rounded-full bg-panel overflow-hidden">
+                              <div
+                                className="h-full bg-orange transition-all duration-300"
+                                style={{ width: `${Math.max(8, Math.min(100, Number(videoStatus?.progress || 10)))}%` }}
+                              />
+                            </div>
+                            <p className="text-[10px] text-muted">
+                              {st.replace(/_/g, ' ')} ({videoStatus?.progress || 0}%)...
+                            </p>
+                          </div>
+                        )
+                      })()}
+
+                      {videoStatus?.error && (
+                        <p className="text-[11px] text-danger bg-danger/10 border border-danger/20 rounded-lg px-2.5 py-1.5">
+                          {videoStatus.error}
+                        </p>
+                      )}
+
+                      {videoStatus?.status === 'COMPLETED' && videoStatus?.videos && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.keys(videoStatus.videos).map((langCode) => (
+                            <span
+                              key={langCode}
+                              className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400"
+                            >
+                              {langCode}.mp4 ✓
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-semibold text-muted uppercase">Avatar Profile</span>
+                          <select
+                            value={videoAvatarProfile}
+                            onChange={(e) => setVideoAvatarProfile(e.target.value)}
+                            className="w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs text-fg"
+                          >
+                            <option value="female_teacher_01">Female Teacher (female_teacher_01)</option>
+                            <option value="male_teacher_01">Male Teacher (male_teacher_01)</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] font-semibold text-muted uppercase">Video Layout</span>
+                          <select
+                            value={videoLayout}
+                            onChange={(e) => setVideoLayout(e.target.value)}
+                            className="w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs text-fg"
+                          >
+                            <option value="avatar_with_slides">Avatar + Slides (auto-fallback if 8096 offline)</option>
+                            <option value="pip">Picture-in-Picture (PiP)</option>
+                            <option value="fullscreen_avatar">Fullscreen Avatar</option>
+                            <option value="slides_with_audio">Slides with Audio</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { code: 'en', label: 'EN' },
+                            { code: 'te', label: 'TE' },
+                            { code: 'ta', label: 'TA' },
+                            { code: 'bn', label: 'BN' },
+                            { code: 'hi', label: 'HI' },
+                          ].map((l) => {
+                            const active = videoLanguages.includes(l.code)
+                            return (
+                              <button
+                                key={l.code}
+                                type="button"
+                                onClick={() => toggleVideoLanguage(l.code)}
+                                className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-bold border transition ${
+                                  active
+                                    ? 'bg-orange/15 border-orange text-orange'
+                                    : 'bg-panel border-line text-muted'
+                                }`}
+                              >
+                                {l.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {videoStatus?.status && videoStatus.status !== 'NOT_STARTED' && (
+                            <button
+                              type="button"
+                              onClick={handleDeleteVideos}
+                              className="cursor-pointer rounded-lg border border-danger/30 bg-danger/10 px-2.5 py-1 text-[11px] font-semibold text-danger hover:bg-danger/20 transition"
+                            >
+                              {videoStatus?.status === 'COMPLETED' ? 'Delete Videos' : 'Reset'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={videoGenerating || (videoStatus?.status && !['NOT_STARTED', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(String(videoStatus.status).toUpperCase()))}
+                            onClick={handleGenerateVideos}
+                            className="cursor-pointer rounded-lg bg-orange px-3 py-1.5 text-[11px] font-semibold text-white hover:brightness-105 disabled:opacity-50 transition border-0"
+                          >
+                            {videoGenerating
+                              ? 'Queuing...'
+                              : (videoStatus?.status === 'COMPLETED' ? 'Regenerate AI Videos' : 'Generate AI Videos')}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
                     {lessons.length > 0 ? (
                       <div className="space-y-1.5">
                         {lessons.map((l, idx) => (
@@ -800,6 +1039,7 @@ const AdminCourses = () => {
                     ) : (
                       <p className="text-xs text-muted italic">Curriculum is being prepared. Knowledge vectors and lessons will appear automatically once document processing completes.</p>
                     )}
+                    </div>
                   </div>
                 )
               })()}

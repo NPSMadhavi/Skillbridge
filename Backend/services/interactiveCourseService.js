@@ -138,8 +138,7 @@ export class InteractiveCourseService {
       ? `End with a natural transition leading into the next topic: "${nextConcept}".`
       : `End with a clear, memorable closing takeaway.`;
 
-    const systemPrompt = `/no_think
-You are ${aiTutorName}, an experienced human instructor teaching students in a classroom.
+    const systemPrompt = `You are ${aiTutorName}, an experienced human instructor teaching students in a classroom.
 Course: "${courseTitle}"
 Current Topic: "${lessonTitle}"
 ${continuityRule}

@@ -12,10 +12,44 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import aiService from './aiService.js';
-import { enrichDocumentVisuals, extractEmbeddedRasterImages, analyzeImageWithQwen, ocrFallback } from './visualTextService.js';
+import { enrichDocumentVisuals, extractEmbeddedRasterImages, analyzeImageWithVision, ocrFallback } from './visualTextService.js';
+import aiConfig, { openAiReady } from '../config/aiConfig.js';
 import { isGarbageTitle, isBinaryNoiseText, isPlaceholderTitle, firstUsefulTitleLine, stripSlidePlaceholders } from '../utils/contentQuality.js';
 
 const execPromise = util.promisify(exec);
+
+/**
+ * Pulls raster pictures (PNG/JPEG/GIF/BMP/WEBP) out of a DOCX's word/media folder.
+ * EMF/WMF vector drawings are skipped: vision models cannot read them.
+ */
+function extractDocxMediaImages(buffer) {
+  const mimeByExt = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
+  try {
+    const zip = new AdmZip(buffer);
+    return zip.getEntries()
+      .filter(e => /^word\/media\//i.test(e.entryName))
+      .map(e => ({ entry: e, ext: e.entryName.split('.').pop().toLowerCase() }))
+      .filter(({ ext }) => mimeByExt[ext])
+      .map(({ entry, ext }, idx) => {
+        const data = entry.getData();
+        return {
+          id: `docx_media_${idx + 1}`,
+          fileName: path.basename(entry.entryName),
+          mediaPath: entry.entryName,
+          mimetype: mimeByExt[ext],
+          buffer: data,
+          dataUrl: `data:${mimeByExt[ext]};base64,${data.toString('base64')}`,
+          name: `Figure ${idx + 1}`,
+          descr: '',
+          sizeBytes: data.length
+        };
+      })
+      .filter(img => img.sizeBytes >= aiConfig.vision.minImageBytes);
+  } catch (err) {
+    console.warn('[Doc Extractor] Could not read Word media folder:', err.message);
+    return [];
+  }
+}
 
 /**
  * Renders every page in a Word document (DOCX/DOC) into high-resolution PNG images.
@@ -299,6 +333,29 @@ try {
 /**
  * Renders every page in a PDF document into high-resolution PNG images using pypdfium2.
  */
+/**
+ * Counts the pictures on each PDF page with `pdfimages -list` (poppler-utils).
+ * Returns Map(pageNumber -> count), or null when pdfimages is unavailable.
+ */
+async function countPdfImagesPerPage(pdfPath) {
+  try {
+    const { stdout } = await execPromise(`pdfimages -list "${pdfPath}"`, { timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
+    const counts = new Map();
+    for (const line of String(stdout).split('\n')) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length < 5 || !/^\d+$/.test(cols[0]) || cols[2] !== 'image') continue;
+      const width = Number(cols[3]);
+      const height = Number(cols[4]);
+      if (width < 64 || height < 64) continue; // icons, bullets, rules
+      const page = Number(cols[0]);
+      counts.set(page, (counts.get(page) || 0) + 1);
+    }
+    return counts;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function renderPdfPagesToImages(fileBuffer) {
   const tmpDir = path.join(os.tmpdir(), `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
   const tmpFile = path.join(tmpDir, 'document.pdf');
@@ -318,15 +375,29 @@ async function renderPdfPagesToImages(fileBuffer) {
       }
     } catch (_) {}
 
+    // Which pages contain pictures (poppler's pdfimages). Used to prioritise image analysis.
+    let imageCounts = null;
+    if (rendered) {
+      imageCounts = await countPdfImagesPerPage(tmpFile);
+    }
+
     // 2. Fallback to python with pypdfium2 (trying PYTHON_PATH, python3, and python)
     if (!rendered) {
       const pyScript = `
-import pypdfium2 as pdfium, sys, os
+import pypdfium2 as pdfium, sys, os, json
 pdf = pdfium.PdfDocument(r"${tmpFile}")
 out_dir = r"${outDir}"
+counts = {}
 for i, page in enumerate(pdf):
     image = page.render(scale=2).to_pil()
     image.save(os.path.join(out_dir, f"Page{i+1}.png"))
+    try:
+        import pypdfium2.raw as pdfium_c
+        counts[i + 1] = sum(1 for _ in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,), max_depth=3))
+    except Exception:
+        pass
+with open(os.path.join(out_dir, "image_counts.json"), "w") as fh:
+    json.dump(counts, fh)
 `;
       const pyFile = path.join(tmpDir, 'render.py');
       fs.writeFileSync(pyFile, pyScript);
@@ -344,6 +415,12 @@ for i, page in enumerate(pdf):
     }
 
     if (!fs.existsSync(outDir)) return [];
+    if (!imageCounts) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(outDir, 'image_counts.json'), 'utf-8'));
+        imageCounts = new Map(Object.entries(raw).map(([k, v]) => [Number(k), Number(v)]));
+      } catch (_) {}
+    }
     const files = fs.readdirSync(outDir);
     const pageImages = [];
     const sortedFiles = files
@@ -369,7 +446,8 @@ for i, page in enumerate(pdf):
         name: `Page ${pageNum}`,
         descr: `Full document page visual for page ${pageNum}`,
         purpose: `Exact Document Page ${pageNum}`,
-        sizeBytes: imgBuffer.length
+        sizeBytes: imgBuffer.length,
+        ...(imageCounts ? { embeddedImageCount: imageCounts.get(pageNum) || 0 } : {})
       });
     }
 
@@ -1143,17 +1221,17 @@ async function extractAudioFile(buffer, originalname, mimetype) {
 
   // 2. Try OpenAI Whisper fallback if API key is configured
   if (!transcription) {
-    const apiKey = process.env.OPENAI_API_KEY || process.env.AI_API_KEY;
-    if (apiKey) {
+    if (openAiReady('stt')) {
+      const { apiKey, baseUrl, sttModel } = aiConfig.openai;
       try {
         const form = new FormData();
         form.append('file', buffer, {
           filename: originalname || 'audio.mp3',
           contentType: mimetype || 'audio/mpeg'
         });
-        form.append('model', 'whisper-1');
+        form.append('model', sttModel);
 
-        const oaRes = await axios.post('https://api.openai.com/v1/audio/transcriptions', form, {
+        const oaRes = await axios.post(`${baseUrl}/audio/transcriptions`, form, {
           headers: {
             'Authorization': `Bearer ${apiKey}`,
             ...form.getHeaders()
@@ -1327,7 +1405,10 @@ export async function extractDocument(file) {
             const cleanText = (pageText || '').trim();
             if (cleanText.length > 0) {
               const detectedTitle = firstUsefulTitleLine(cleanText);
-              const pNum = collectedPages.length + 1;
+              // Real PDF page number, so rendered page images and scanned pages stay aligned.
+              const pNum = Number.isInteger(pageData?.pageNumber)
+                ? pageData.pageNumber
+                : (Number.isInteger(pageData?.pageIndex) ? pageData.pageIndex + 1 : collectedPages.length + 1);
               collectedPages.push({
                 page_number: pNum,
                 text: cleanText,
@@ -1370,12 +1451,16 @@ export async function extractDocument(file) {
       if (renderedPages.length > 0) {
         console.log(`[Doc Extractor] Rendered ${renderedPages.length} exact PDF document page images.`);
         for (const rImg of renderedPages) {
-          const targetPage = pages.find(p => p.page_number === rImg.sourcePage) || pages[rImg.sourcePage - 1];
-          if (targetPage) {
-            targetPage.images = [rImg, ...(targetPage.images || []).filter(img => img.id !== rImg.id)];
-            targetPage.pageImage = rImg;
+          let targetPage = pages.find(p => p.page_number === rImg.sourcePage);
+          if (!targetPage) {
+            // Scanned or picture-only page with no text layer: keep it so the vision model can read it.
+            targetPage = { page_number: rImg.sourcePage, title: `Page ${rImg.sourcePage}`, text: `--- Page ${rImg.sourcePage} ---` };
+            pages.push(targetPage);
           }
+          targetPage.images = [rImg, ...(targetPage.images || []).filter(img => img.id !== rImg.id)];
+          targetPage.pageImage = rImg;
         }
+        pages.sort((a, b) => a.page_number - b.page_number);
         images = [...renderedPages, ...images];
       }
     } catch (rErr) {
@@ -1463,9 +1548,18 @@ export async function extractDocument(file) {
     if (pages.length === 0 && text.trim().length > 0) {
       pages = splitTextIntoPages(text);
     }
-    if (images.length > 0) {
+    // Without page renders (Word COM is Windows-only), analyse the pictures embedded in the file.
+    if (images.length === 0 && fileType === 'docx') {
+      const media = extractDocxMediaImages(buffer);
+      if (media.length > 0) {
+        console.log(`[Doc Extractor] Found ${media.length} embedded picture(s) in Word document.`);
+        images = media;
+      }
+    }
+    const docxPageImages = images.filter(img => Number.isInteger(img.sourcePage));
+    if (docxPageImages.length > 0) {
       if (pages.length === 0) {
-        pages = images.map((img, idx) => ({
+        pages = docxPageImages.map((img, idx) => ({
           page_number: idx + 1,
           title: `Page ${idx + 1}`,
           text: `--- Page ${idx + 1} ---`,
@@ -1473,7 +1567,7 @@ export async function extractDocument(file) {
           pageImage: img
         }));
       } else {
-        for (const rImg of images) {
+        for (const rImg of docxPageImages) {
           const targetPage = pages.find(p => p.page_number === rImg.sourcePage) || pages[rImg.sourcePage - 1];
           if (targetPage) {
             targetPage.images = [rImg, ...(targetPage.images || []).filter(img => img.id !== rImg.id)];
@@ -1516,13 +1610,14 @@ export async function extractDocument(file) {
 
     images = [pageImage];
 
-    // Try Qwen Vision to read and explain the image
+    // Vision model (LLM_VISION_MODEL) reads and explains the image
     let visualText = '';
     try {
-      console.log(`[Doc Extractor] Running Qwen Vision analysis on uploaded image: ${originalname}...`);
-      visualText = await analyzeImageWithQwen(pageImage, 1);
+      console.log(`[Doc Extractor] Running vision analysis on uploaded image: ${originalname}...`);
+      visualText = await analyzeImageWithVision({ ...pageImage, buffer }, { label: 'an uploaded training image', fileName: originalname });
+      if (visualText) pageImage.visionText = visualText;
     } catch (vErr) {
-      console.warn('[Doc Extractor] Qwen Vision image analysis notice:', vErr.message);
+      console.warn('[Doc Extractor] Vision image analysis notice:', vErr.message);
     }
 
     // OCR fallback if Qwen vision text is not available

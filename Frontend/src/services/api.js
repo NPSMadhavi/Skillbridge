@@ -1168,4 +1168,100 @@ export const api = {
     }
     return res.json();
   },
+
+  // Multilingual AI Avatar Video Generation
+  getVideoGenerationHealth: async () => {
+    const res = await fetch(`${API_BASE_URL}/courses/video-generation/health`, {
+      method: 'GET',
+      headers: getHeaders(false),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Video generation service unavailable.');
+    }
+    return res.json();
+  },
+
+  getVideoGenerationOptions: async () => {
+    const res = await fetch(`${API_BASE_URL}/courses/video-generation/options`, {
+      method: 'GET',
+      headers: getHeaders(false),
+    });
+    if (!res.ok) {
+      return {
+        languages: ['en', 'te', 'ta', 'bn', 'hi'],
+        avatars: ['female_teacher_01', 'male_teacher_01'],
+        layouts: ['avatar_with_slides', 'pip', 'fullscreen_avatar', 'slides_with_audio'],
+      };
+    }
+    return res.json();
+  },
+
+  getCourseVideos: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/videos`, {
+      method: 'GET',
+      headers: getHeaders(false),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to fetch course videos.');
+    }
+    return res.json();
+  },
+
+  generateCourseVideos: async (courseId, options = {}) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/video-projects`, {
+      method: 'POST',
+      headers: getHeaders(true),
+      body: JSON.stringify(options),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to start course video generation.');
+    }
+    return res.json();
+  },
+
+  getCourseVideoStatus: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/videos/status`, {
+      method: 'GET',
+      headers: getHeaders(false),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to fetch video status.');
+    }
+    return res.json();
+  },
+
+  deleteCourseVideos: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/videos`, {
+      method: 'DELETE',
+      headers: getHeaders(false),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to delete course videos.');
+    }
+    return res.json();
+  },
+
+  resolveCourseMediaUrl: (url) => {
+    if (!url) return '';
+    if (/^https?:\/\//i.test(url)) return url;
+    const apiRoot = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
+    return `${apiRoot}${url.startsWith('/') ? '' : '/'}${url}`;
+  },
+
+  getAuthenticatedVideoUrl: (url) => {
+    if (!url) return '';
+    const resolved = /^https?:\/\//i.test(url)
+      ? url
+      : `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}${url.startsWith('/') ? '' : '/'}${url}`;
+    const headers = getHeaders(false);
+    const token = headers['Authorization']?.replace('Bearer ', '').trim();
+    if (!token) return resolved;
+    const sep = resolved.includes('?') ? '&' : '?';
+    return `${resolved}${sep}token=${encodeURIComponent(token)}`;
+  },
 };

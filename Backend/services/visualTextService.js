@@ -2,12 +2,10 @@ import { createWorker } from 'tesseract.js';
 import axios from 'axios';
 import FormData from 'form-data';
 import { isGarbageTitle, isPlaceholderTitle, firstUsefulTitleLine } from '../utils/contentQuality.js';
-import { getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
+import { getVisionServiceUrl, getGatewayApiKey } from '../config/gateway.js';
+import aiConfig from '../config/aiConfig.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
 
-const MIN_IMAGE_BYTES = 12000;
-const MIN_TEACHING_IMAGE_BYTES = 25000;
-const MAX_VISION_IMAGES = 40;
 let gatewayVisionDisabledUntil = 0;
 let consecutiveVisionFailures = 0;
 
@@ -19,7 +17,7 @@ function dataUrlToBuffer(dataUrl) {
 }
 
 function gatewayBaseUrl() {
-  return getPythonServiceUrl();
+  return getVisionServiceUrl();
 }
 
 function gatewayHeaders(extra = {}) {
@@ -58,7 +56,7 @@ export function extractEmbeddedRasterImages(buffer) {
 
   const pushJpeg = (start, end) => {
     const slice = buffer.subarray(start, end);
-    if (slice.length < MIN_IMAGE_BYTES) return;
+    if (slice.length < aiConfig.vision.minImageBytes) return;
     images.push({
       id: `img_embedded_${images.length + 1}`,
       fileName: `embedded-${images.length + 1}.jpg`,
@@ -73,7 +71,7 @@ export function extractEmbeddedRasterImages(buffer) {
 
   const pushPng = (start, end) => {
     const slice = buffer.subarray(start, end);
-    if (slice.length < MIN_IMAGE_BYTES) return;
+    if (slice.length < aiConfig.vision.minImageBytes) return;
     images.push({
       id: `img_embedded_${images.length + 1}`,
       fileName: `embedded-${images.length + 1}.png`,
@@ -122,13 +120,34 @@ function teachingImagesForSlide(slide) {
     unique.push(img);
   }
   const large = unique
-    .filter(img => (img.sizeBytes || 0) >= MIN_TEACHING_IMAGE_BYTES || (img.dataUrl && img.dataUrl.length > 40000))
+    .filter(img => (img.sizeBytes || 0) >= Math.max(aiConfig.vision.minImageBytes, 25000) || (img.dataUrl && img.dataUrl.length > 40000))
     .sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
   if (large.length > 0) return large;
   return unique.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0)).slice(0, 1);
 }
 
-export async function analyzeImageWithQwen(img, slideNumber) {
+function visionPrompt({ label, fileName, contextText }) {
+  const where = [label, fileName ? `of the training file "${fileName}"` : ''].filter(Boolean).join(' ');
+  const context = String(contextText || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+  return [
+    `This image is ${where || 'from a training document'}. A teacher will use your answer to explain it to learners.`,
+    '1. Transcribe every visible word exactly, in its original language (titles, labels, table cells, captions).',
+    '2. Describe every diagram, chart, table, flowchart, screenshot, photo or illustration: what it shows, its parts and labels, and any numbers, steps, trends or relationships.',
+    '3. In one or two sentences, say what a learner should understand from this image.',
+    'Describe only what is visible. Do not invent content or reuse content from other pages.',
+    'If the image is purely decorative (logo, background, border, icon) reply with exactly: DECORATIVE',
+    context ? `Text printed around this image, for context only (do not repeat it): ${context}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+/**
+ * Sends one image to the vision model (LLM_VISION_MODEL, e.g. qwen2.5vl:7b) through the
+ * shared gateway: POST {VISION_SERVICE_URL}{VISION_ENDPOINT_PATH} (default /api/v1/vision/analyze)
+ * with multipart fields image, question, model.
+ * Returns the explanation text, or null when vision is unavailable or the image is decorative.
+ */
+export async function analyzeImageWithVision(img, { label = '', fileName = '', contextText = '' } = {}) {
+  if (!aiConfig.vision.enabled) return null;
   if (Date.now() < gatewayVisionDisabledUntil) return null;
   const gateway = gatewayBaseUrl();
   if (!gateway) return null;
@@ -139,47 +158,61 @@ export async function analyzeImageWithQwen(img, slideNumber) {
     return null;
   }
 
+  // The gateway accepts PNG, JPEG and WebP; other formats go to OCR instead.
+  const mimetype = String(img.mimetype || 'image/png').toLowerCase();
+  if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(mimetype)) return null;
+
   const buf = img.buffer || dataUrlToBuffer(img.dataUrl);
   if (!buf) return null;
 
   const form = new FormData();
   form.append('image', buf, {
-    filename: img.fileName || `slide-${slideNumber || 'x'}.png`,
+    filename: img.fileName || 'image.png',
     contentType: img.mimetype || 'image/png'
   });
-  form.append(
-    'question',
-    `This is ONLY slide ${slideNumber || '?'} of a training PowerPoint. ` +
-    `Read every visible word (any language) and describe only this one slide: title, diagrams, posters, checklists, people, and what a trainer should teach from THIS picture. ` +
-    `Do not reuse content from other slides. Do not invent a generic safety lecture.`
-  );
+  form.append('question', visionPrompt({ label, fileName, contextText }));
+  if (aiConfig.vision.model) form.append('model', aiConfig.vision.model);
 
   try {
-    const response = await axios.post(`${gateway}/analyze-image`, form, {
+    const response = await axios.post(`${gateway}${aiConfig.vision.endpointPath}`, form, {
       headers: gatewayHeaders(form.getHeaders()),
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
-      timeout: 5000
+      timeout: aiConfig.vision.timeoutMs
     });
 
     consecutiveVisionFailures = 0;
-    const explanation = cleanOcrText(response.data?.explanation);
+    const raw = response.data?.explanation ?? response.data?.response ?? response.data?.text ?? '';
+    const explanation = cleanOcrText(String(raw).replace(/<think>[\s\S]*?<\/think>/gi, ''));
+    if (/^DECORATIVE\.?$/i.test(explanation)) {
+      img.decorative = true;
+      return null;
+    }
     return explanation && explanation.length > 30 ? explanation : null;
   } catch (err) {
     consecutiveVisionFailures++;
     const mapped = formatGatewayError(err);
-
-    // Fast circuit breaker: if unreachable or fails twice, disable remote vision for 10 minutes to unblock uploads
-    gatewayVisionDisabledUntil = Date.now() + 10 * 60 * 1000;
-    console.warn(`[VisualText] Gateway image analysis notice: ${mapped}. Disabling remote vision for next 10 minutes to unblock uploads.`);
-    throw new Error(mapped);
+    if (consecutiveVisionFailures >= aiConfig.vision.failureThreshold) {
+      // Circuit breaker: stop calling an unreachable vision service so uploads are not blocked.
+      gatewayVisionDisabledUntil = Date.now() + aiConfig.vision.cooldownMs;
+      consecutiveVisionFailures = 0;
+      console.warn(`[VisualText] Vision failed ${aiConfig.vision.failureThreshold} times in a row (${mapped}). Pausing image analysis for ${Math.round(aiConfig.vision.cooldownMs / 1000)}s.`);
+    } else {
+      console.warn(`[VisualText] Vision analysis failed for ${label || img.fileName || 'image'}: ${mapped}`);
+    }
+    return null;
   }
+}
+
+/** Backward-compatible name used by older callers. */
+export async function analyzeImageWithQwen(img, slideNumber) {
+  return analyzeImageWithVision(img, { label: `slide ${slideNumber || '?'}` });
 }
 
 export async function ocrFallback(images) {
   const pending = images
     .filter(img => !img.ocrText && !img.visionText)
-    .slice(0, 2); // Cap to 2 images max to prevent 504 gateway timeouts
+    .slice(0, aiConfig.vision.ocrFallbackMaxImages);
   if (pending.length === 0) return;
 
   let worker = null;
@@ -195,7 +228,7 @@ export async function ocrFallback(images) {
       try {
         const result = await Promise.race([
           worker.recognize(buf),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('OCR recognition timeout (6s)')), 6000))
+          new Promise((_, reject) => setTimeout(() => reject(new Error('OCR recognition timeout')), aiConfig.vision.ocrTimeoutMs))
         ]);
         const text = cleanOcrText(result?.data?.text);
         if (isUsefulText(text)) {
@@ -219,138 +252,198 @@ export async function ocrFallback(images) {
 export async function ocrImageBuffers(images = []) {
   const candidates = images
     .filter(img => img && (img.mimetype || '').startsWith('image/') && img.mimetype !== 'image/svg+xml')
-    .filter(img => (img.sizeBytes || 0) >= MIN_IMAGE_BYTES || (img.dataUrl && img.dataUrl.length > 20000))
+    .filter(img => (img.sizeBytes || 0) >= aiConfig.vision.minImageBytes || (img.dataUrl && img.dataUrl.length > 20000))
     .sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0))
-    .slice(0, MAX_VISION_IMAGES);
+    .slice(0, aiConfig.vision.maxImagesPerDocument);
 
   if (candidates.length === 0) return images;
   await ocrFallback(candidates);
   return images;
 }
 
+function unitText(unit) {
+  if (!unit) return '';
+  if (Array.isArray(unit.paragraphs) || Array.isArray(unit.bulletPoints)) {
+    return [...(unit.headings || []), ...(unit.bulletPoints || []), ...(unit.paragraphs || [])].join(' ').trim();
+  }
+  return String(unit.text || '').replace(/^---[^\n]*---\s*/, '').trim();
+}
+
+/** The images worth analysing for one slide or page: the full render when there is one. */
+function imagesToAnalyze(unit) {
+  const images = Array.isArray(unit?.images) ? unit.images : [];
+  const fullRender = unit.fullSlideImage || unit.pageImage ||
+    images.find(img => /^full_(slide|page)_/.test(String(img.id || '')));
+  if (fullRender) return [fullRender];
+  return teachingImagesForSlide(unit).slice(0, 2);
+}
+
+async function runWithConcurrency(items, limit, worker) {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      await worker(items[i], i);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/**
+ * Reads and explains the images inside an uploaded document so their content becomes
+ * searchable chunks for the AI tutor.
+ *
+ * Every slide and page that carries an image is a candidate. Text-less ones go first,
+ * then pages known to contain pictures, then the rest (VISION_ANALYZE_PAGES_WITH_TEXT),
+ * up to VISION_MAX_IMAGES_PER_DOCUMENT. Explanations are appended to the slide/page text,
+ * never replacing it. Tesseract OCR covers images the vision model could not read.
+ */
 export async function enrichDocumentVisuals(doc) {
   if (!doc) return doc;
 
   const slides = Array.isArray(doc.slides) ? doc.slides : [];
-  const visionCache = new Map();
+  const pages = slides.length === 0 && Array.isArray(doc.pages) ? doc.pages : [];
+  const fileName = doc.fileName || '';
+  const threshold = aiConfig.vision.textlessThresholdChars;
 
-  const analyzeSlideImages = async (slide) => {
-    const candidates = teachingImagesForSlide(slide);
-    for (const img of candidates) {
-      const cacheKey = img.mediaPath || `${img.sizeBytes}:${(img.fileName || '')}`;
+  // 1. Collect targets: one per slide/page, plus images not attached to any page.
+  const targets = [];
+  for (const slide of slides) {
+    const imgs = imagesToAnalyze(slide);
+    if (imgs.length === 0) continue;
+    targets.push({ kind: 'slide', unit: slide, number: slide.slideNumber, images: imgs, text: unitText(slide) });
+  }
+  for (const page of pages) {
+    const imgs = imagesToAnalyze(page);
+    if (imgs.length === 0) continue;
+    targets.push({ kind: 'page', unit: page, number: page.page_number || page.pageNumber, images: imgs, text: unitText(page) });
+  }
+  const attached = new Set(targets.flatMap(t => t.images));
+  const looseImages = (Array.isArray(doc.images) ? doc.images : [])
+    .filter(img => !attached.has(img) && !/^full_(slide|page)_/.test(String(img.id || '')))
+    .filter(img => (img.mimetype || 'image/png') !== 'image/svg+xml')
+    .filter(img => (img.sizeBytes || 0) >= aiConfig.vision.minImageBytes || (img.dataUrl && img.dataUrl.length > 20000));
+  looseImages.forEach((img, idx) => {
+    targets.push({ kind: 'image', unit: null, number: idx + 1, images: [img], text: '' });
+  });
+
+  // 2. Prioritise: text-less first, then pages known to hold pictures, then everything else.
+  const priority = t => {
+    if (t.text.length < threshold) return 0;
+    if (t.kind === 'image') return 1;
+    if (t.images.some(img => (img.embeddedImageCount || 0) > 0) || t.kind === 'slide') return 2;
+    return 3;
+  };
+  const eligible = targets
+    .filter(t => aiConfig.vision.analyzePagesWithText || t.text.length < threshold || t.kind === 'image')
+    .sort((a, b) => priority(a) - priority(b) || (a.number || 0) - (b.number || 0));
+
+  let budget = aiConfig.vision.maxImagesPerDocument;
+  const selected = [];
+  for (const t of eligible) {
+    if (budget <= 0) break;
+    t.images = t.images.slice(0, budget);
+    budget -= t.images.length;
+    selected.push(t);
+  }
+  if (targets.length > selected.length) {
+    console.log(`[VisualText] Analysing ${selected.length} of ${targets.length} visual area(s) (VISION_MAX_IMAGES_PER_DOCUMENT=${aiConfig.vision.maxImagesPerDocument}).`);
+  }
+
+  // 3. Vision model, a few images at a time, with a per-document cache for repeated images.
+  const visionCache = new Map();
+  const visionModelLabel = aiConfig.vision.model || 'gateway default vision model';
+  if (selected.length > 0 && aiConfig.vision.enabled) {
+    console.log(`[VisualText] Analysing ${selected.reduce((n, t) => n + t.images.length, 0)} image(s) in "${fileName}" with ${visionModelLabel}...`);
+  }
+  await runWithConcurrency(selected, aiConfig.vision.concurrency, async (t) => {
+    for (const img of t.images) {
+      if (img.visionText) continue;
+      const cacheKey = img.mediaPath || `${img.sizeBytes}:${img.fileName || img.id || ''}`;
       if (visionCache.has(cacheKey)) {
         img.visionText = visionCache.get(cacheKey);
-        img.ocrText = img.ocrText || img.visionText;
         continue;
       }
-      try {
-        const explanation = await analyzeImageWithQwen(img, slide.slideNumber);
-        if (explanation) {
-          visionCache.set(cacheKey, explanation);
-          img.visionText = explanation;
-          img.ocrText = explanation;
-          img.descr = explanation.slice(0, 280);
-          console.log(`[VisualText] Qwen analyzed slide ${slide.slideNumber} image ${img.fileName || img.id} (${explanation.length} chars)`);
-        }
-      } catch (err) {
-        console.warn(`[VisualText] Qwen analyze-image failed for slide ${slide.slideNumber}:`, err.message);
+      const label = t.kind === 'image' ? `image ${t.number}` : `${t.kind} ${t.number ?? '?'}`;
+      const explanation = await analyzeImageWithVision(img, { label, fileName, contextText: t.text });
+      if (explanation) {
+        visionCache.set(cacheKey, explanation);
+        img.visionText = explanation;
+        img.descr = explanation.slice(0, 280);
       }
     }
-  };
+  });
 
-  if (slides.length > 0) {
-    // Only target slides that lack meaningful text (image-only slides)
-    const textlessSlides = slides.filter(s => {
-      const txt = ((s.paragraphs || []).join(' ') + ' ' + (s.bulletPoints || []).join(' ')).trim();
-      return txt.length < 50;
-    });
+  // 4. OCR for text-less areas the vision model could not read.
+  const stillNeedOcr = selected
+    .filter(t => t.text.length < threshold || t.kind === 'image')
+    .flatMap(t => t.images)
+    .filter(img => !img.visionText && !img.ocrText && !img.decorative);
+  if (stillNeedOcr.length > 0) {
+    await ocrFallback(stillNeedOcr);
+  }
 
-    if (textlessSlides.length > 0) {
-      const visionLimit = Math.min(textlessSlides.length, 5);
-      console.log(`[VisualText] Analyzing ${visionLimit} visual-only slide(s) lacking text with Qwen vision...`);
-      for (const slide of textlessSlides.slice(0, visionLimit)) {
-        if (Date.now() < gatewayVisionDisabledUntil) {
-          console.log(`[VisualText] Gateway vision circuit breaker active. Skipping remaining remote slide vision calls.`);
-          break;
-        }
-        await analyzeSlideImages(slide);
+  // 5. Append what was understood to the slide/page text so the chunker indexes it.
+  const looseSections = [];
+  for (const t of targets) {
+    const visualText = t.images
+      .map(img => img.visionText || img.ocrText)
+      .filter(txt => txt && txt.length > 5)
+      .join('\n\n');
+    if (!visualText) continue;
+
+    if (t.kind === 'slide') {
+      const slide = t.unit;
+      if (!slide.paragraphs) slide.paragraphs = [];
+      if (!slide.paragraphs.includes(visualText)) slide.paragraphs.push(visualText);
+      const marker = `[Content of the image on slide ${slide.slideNumber}]`;
+      if (isGarbageTitle(slide.title) || isPlaceholderTitle(slide.title) || /^Slide \d+$/i.test(slide.title || '')) {
+        slide.title = firstUsefulTitleLine(visualText) || `Slide ${slide.slideNumber}`;
+      }
+      const header = `--- Slide ${slide.slideNumber}: ${slide.title} ---`;
+      const base = String(slide.fullText || header).replace(/^--- Slide \d+:[^\n]*---/, header);
+      slide.fullText = base.includes(marker) ? base : `${base}\n\n${marker}:\n${visualText}`.trim();
+    } else if (t.kind === 'page') {
+      const page = t.unit;
+      const pageNo = page.page_number || page.pageNumber;
+      const marker = `[Content of the image on page ${pageNo}]`;
+      const existing = String(page.text || '');
+      if (!existing.includes(marker) && !existing.includes(visualText.slice(0, 200))) {
+        page.text = `${page.text || ''}\n\n${marker}:\n${visualText}`.trim();
+      }
+      if (!page.title || isGarbageTitle(page.title) || /^Page \d+$/i.test(page.title)) {
+        page.title = firstUsefulTitleLine(visualText) || page.title;
       }
     } else {
-      console.log(`[VisualText] All ${slides.length} slides have complete structured text. Remote vision skipped.`);
-    }
-  } else {
-    const images = Array.isArray(doc.images) ? doc.images : [];
-    if (Date.now() >= gatewayVisionDisabledUntil && images.length > 0) {
-      await analyzeSlideImages({ slideNumber: 1, images: images.slice(0, 3) });
+      looseSections.push(`[Image ${t.number}${t.images[0]?.name ? `: ${t.images[0].name}` : ''}]:\n${visualText}`);
     }
   }
 
-  // Only fallback to OCR if slides/document actually lack meaningful text
-  const stillNeedOcr = [];
-  if (slides.length > 0) {
-    for (const slide of slides) {
-      const txt = ((slide.paragraphs || []).join(' ') + ' ' + (slide.bulletPoints || []).join(' ')).trim();
-      if (txt.length < 50) {
-        for (const img of teachingImagesForSlide(slide)) {
-          if (!img.visionText && !img.ocrText) stillNeedOcr.push(img);
-        }
-      }
-    }
-  } else if ((doc.text || '').trim().length < 50) {
-    for (const img of (doc.images || []).slice(0, 2)) {
-      if (!img.visionText && !img.ocrText) stillNeedOcr.push(img);
-    }
-  }
-
-  if (stillNeedOcr.length > 0) {
-    await ocrFallback(stillNeedOcr.slice(0, 2));
-  }
-
-  for (const slide of slides) {
-    const primary = teachingImagesForSlide(slide);
-    const visualBits = primary
-      .map(img => img.visionText || img.ocrText)
-      .filter(t => t && t.length > 5);
-
-    if (visualBits.length === 0) continue;
-
-    const visualText = visualBits.join('\n\n');
-    if (!slide.paragraphs) slide.paragraphs = [];
-    const already = slide.paragraphs.some(p => p === visualText);
-    if (!already) slide.paragraphs.push(visualText);
-
-    const marker = `[Text understood from Slide ${slide.slideNumber} image]`;
-    const header = `--- Slide ${slide.slideNumber}: ${slide.title} ---`;
-    slide.fullText = `${header}\n\n${marker}:\n${visualText}`.trim();
-
-    if (isGarbageTitle(slide.title) || /^Slide \d+$/i.test(slide.title || '')) {
-      const candidate = firstUsefulTitleLine(visualText);
-      if (candidate) {
-        slide.title = candidate;
-        slide.fullText = slide.fullText.replace(header, `--- Slide ${slide.slideNumber}: ${slide.title} ---`);
-      } else {
-        slide.title = `Slide ${slide.slideNumber}`;
-      }
-    }
-  }
-
+  // 6. Rebuild the document text from the enriched units.
   if (slides.length > 0) {
     doc.text = slides.map(s => s.fullText).filter(Boolean).join('\n\n');
-  } else {
-    const loose = (doc.images || []).map(img => img.visionText || img.ocrText).filter(Boolean).join('\n\n');
-    if (loose && (!doc.text || doc.text.length < loose.length)) {
-      doc.text = [doc.text, loose].filter(Boolean).join('\n\n');
+  } else if (pages.length > 0) {
+    doc.text = pages.map(p => p.text).filter(Boolean).join('\n\n');
+  }
+  if (looseSections.length > 0) {
+    const figures = `--- Figures and images ---\n\n${looseSections.join('\n\n')}`;
+    doc.text = [doc.text, figures].filter(Boolean).join('\n\n');
+    if (pages.length > 0) {
+      const last = pages[pages.length - 1];
+      last.text = [last.text, figures].filter(Boolean).join('\n\n');
     }
   }
 
-  doc.images = slides.length > 0 ? slides.flatMap(s => s.images || []) : (doc.images || []);
+  doc.images = slides.length > 0
+    ? [...new Set([...slides.flatMap(s => s.images || []), ...looseImages])]
+    : (doc.images || []);
 
   for (const img of doc.images) {
     delete img.buffer;
   }
 
-  const analyzed = (doc.images || []).filter(img => img.visionText || img.ocrText).length;
-  console.log(`[VisualText] Unique visual teaching text attached for ${analyzed} image(s) across ${slides.length} slide(s).`);
+  const analyzed = targets.flatMap(t => t.images).filter(img => img.visionText || img.ocrText).length;
+  console.log(`[VisualText] Image text attached for ${analyzed} image(s) across ${slides.length || pages.length} ${slides.length ? 'slide' : 'page'}(s) of "${fileName}".`);
   return doc;
 }
 

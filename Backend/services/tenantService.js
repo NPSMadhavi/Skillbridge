@@ -7,6 +7,7 @@ import { PrismaClient } from '@prisma/client';
 import masterPrisma from '../config/masterPrisma.js';
 import { defaultPrisma } from '../config/prisma.js';
 import { sendCompanyAdminCredentials } from './emailService.js';
+import { getFrontendUrl } from '../config/aiConfig.js';
 
 const { Client } = pg;
 const __filename = fileURLToPath(import.meta.url);
@@ -504,7 +505,7 @@ export const tenantService = {
         companyName: finalCompanyName,
         slug: finalSlug,
         password: finalPassword,
-        loginUrl: `${(process.env.APP_FRONTEND_URL || process.env.FRONTEND_URL || (process.env.NODE_ENV === 'production' ? 'https://brutallyhired.com' : 'http://localhost:5173')).replace(/\/+$/, '')}/admin/login`
+        loginUrl: `${getFrontendUrl()}/admin/login`
       });
       emailStatus = {
         sent: emailResult.success,

@@ -567,6 +567,10 @@ const CoursePlayer = ({
   const [zoomLevel, setZoomLevel] = useState(1)
   const [fitToWidth, setFitToWidth] = useState(false)
   const [slideImageLoadError, setSlideImageLoadError] = useState(false)
+  const [publishedVideos, setPublishedVideos] = useState([])
+  const [videoPlaybackRate, setVideoPlaybackRate] = useState(1)
+  const videoPlayerRef = useRef(null)
+  const wasVideoPlayingRef = useRef(false)
   const [tutorGuidance, setTutorGuidance] = useState({
     keyPoints: [],
     safetyWarnings: [],
@@ -1044,6 +1048,13 @@ const CoursePlayer = ({
       setTimeout(() => {
         if (isMountedRef.current) setVoiceStatusText('');
       }, 2500);
+    } else if (wasVideoPlayingRef.current) {
+      wasVideoPlayingRef.current = false;
+      videoPlayerRef.current?.play?.().catch(() => {});
+      setVoiceStatusText('▶️ Resuming AI video...');
+      setTimeout(() => {
+        if (isMountedRef.current) setVoiceStatusText('');
+      }, 2500);
     } else {
       setVoiceStatusText('');
     }
@@ -1319,6 +1330,10 @@ const CoursePlayer = ({
     // ==========================================================
 
     const wasPlaying = Boolean(playingRef.current || playing);
+    if (videoPlayerRef.current && !videoPlayerRef.current.paused) {
+      wasVideoPlayingRef.current = true;
+      try { videoPlayerRef.current.pause(); } catch (_) {}
+    }
     if (wasPlaying) {
       if (!wasLecturePlayingRef.current) {
         wasLecturePlayingRef.current = true;
@@ -1636,6 +1651,10 @@ const CoursePlayer = ({
 
     // If lecture is playing when question arrives, immediately stop lecture synchronously
     const wasPlaying = Boolean(playingRef.current || playing);
+    if (videoPlayerRef.current && !videoPlayerRef.current.paused) {
+      wasVideoPlayingRef.current = true;
+      try { videoPlayerRef.current.pause(); } catch (_) {}
+    }
     if (wasPlaying) {
       if (!wasLecturePlayingRef.current) {
         wasLecturePlayingRef.current = true;
@@ -2205,14 +2224,64 @@ const CoursePlayer = ({
     return lines
   }, [explanation, activeLesson?.title, course?.title, selectedLanguageCode])
 
-  // Autonomous AI Tutor: Automatically activate teaching when course/lesson explanation is ready
+  // Fetch published VideoOutput records from GET /api/v1/courses/:courseId/videos
   useEffect(() => {
+    if (!course?.id) return;
+    let active = true;
+    api.getCourseVideos(course.id)
+      .then((res) => {
+        if (!active) return;
+        if (Array.isArray(res?.videos)) {
+          setPublishedVideos(res.videos);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [course?.id, selectedLanguageCode]);
+
+  const videoGenState = course?.curriculumData?.videoGeneration || course?.curriculum?.videoGeneration || null;
+  const courseVideosMap = useMemo(() => videoGenState?.videos || {}, [videoGenState]);
+  const activeLanguageVideo = useMemo(() => {
+    // 1. Prefer published VideoOutput records from /api/v1/courses/:courseId/videos
+    if (publishedVideos.length > 0) {
+      const lessonIdStr = activeLesson?.id != null ? String(activeLesson.id) : null;
+      const lessonIdx = course?.lessons ? course.lessons.findIndex(l => String(l.id) === lessonIdStr) + 1 : null;
+      const lessonMatches = publishedVideos.filter(v =>
+        (v.lessonId != null && lessonIdStr && String(v.lessonId) === lessonIdStr) ||
+        (v.lessonNumber != null && lessonIdx && Number(v.lessonNumber) === lessonIdx)
+      );
+      const pool = lessonMatches.length > 0 ? lessonMatches : publishedVideos;
+      const exact = pool.find(v => v.languageCode === selectedLanguageCode);
+      if (exact) return { ...exact, language: exact.languageCode };
+      const enFallback = pool.find(v => v.languageCode === 'en');
+      if (enFallback) return { ...enFallback, language: enFallback.languageCode };
+      return { ...pool[0], language: pool[0].languageCode };
+    }
+
+    // 2. Fallback to embedded curriculum.videoGeneration.videos map
+    if (Object.keys(courseVideosMap).length > 0) {
+      return courseVideosMap[selectedLanguageCode] || courseVideosMap.en || Object.values(courseVideosMap)[0] || null;
+    }
+    return null;
+  }, [publishedVideos, activeLesson?.id, course?.lessons, courseVideosMap, selectedLanguageCode]);
+  const hasAnyCourseVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
+
+  // Autonomous AI Tutor: Automatically activate teaching ONLY when using slide narration (never when AI Video is active)
+  useEffect(() => {
+    const usingAiVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
+    if (usingAiVideo) {
+      if (playing) {
+        playingRef.current = false;
+        setPlaying(false);
+      }
+      return;
+    }
     if (!loadingExplanation && explanation && sentences.length > 0 && !isManuallyPausedRef.current && !autoplayAttemptedRef.current && !playing) {
       autoplayAttemptedRef.current = true;
       playingRef.current = true;
       setPlaying(true);
     }
-  }, [loadingExplanation, explanation, sentences.length, playing])
+  }, [loadingExplanation, explanation, sentences.length, playing, activeLanguageVideo?.videoUrl, activeLanguageVideo?.mp4Url])
 
   // Pre-buffer first 3 sentences of the active slide into memory so playback starts instantaneously
   useEffect(() => {
@@ -2702,6 +2771,8 @@ const CoursePlayer = ({
 
   // Speech TTS handler with clean speech text and natural Google Voice human cadence
   useEffect(() => {
+    const usingAiVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
+    if (usingAiVideo) return;
     if (playing && !muted && !loadingExplanation && sentences.length > 0) {
       let isCancelled = false;
 
@@ -3208,6 +3279,10 @@ const CoursePlayer = ({
 
     // If lecture is playing, immediately stop lecture synchronously
     const wasPlaying = Boolean(playingRef.current || playing);
+    if (videoPlayerRef.current && !videoPlayerRef.current.paused) {
+      wasVideoPlayingRef.current = true;
+      try { videoPlayerRef.current.pause(); } catch (_) {}
+    }
     if (wasPlaying) {
       if (!wasLecturePlayingRef.current) {
         wasLecturePlayingRef.current = true;
@@ -3444,7 +3519,13 @@ const CoursePlayer = ({
         </button>
 
         {/* Multilingual Teaching Language Switcher */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+          {!hasAnyCourseVideo && (videoGenState?.status === 'QUEUED' || videoGenState?.status === 'PROCESSING' || videoGenState?.status === 'GENERATING_SCRIPT' || videoGenState?.status === 'TRANSLATING' || videoGenState?.status === 'GENERATING_AUDIO' || videoGenState?.status === 'RENDERING') && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-semibold text-orange-600">
+              <span className="h-1.5 w-1.5 rounded-full bg-orange-500 animate-pulse" />
+              Generating AI Video ({videoGenState?.progress || 0}%)
+            </span>
+          )}
           <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
             <span>🌐</span>
             <span className="hidden sm:inline">Teaching Language:</span>
@@ -3704,8 +3785,92 @@ const CoursePlayer = ({
                       </div>
                     )}
 
-                    {/* Faithful PowerPoint Presentation Slide Screen */}
-                    {!slideImageLoadError && (currentDocPage?.image || (activeVisual && (activeVisual.dataUrl || activeVisual.url))) ? (
+                    {/* Single Unified Player: AI Video when generated, otherwise Slide/Document Viewer */}
+                    {hasAnyCourseVideo && (activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url) ? (
+                      <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
+                        <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-[#0b1329] shadow-lg relative flex flex-col items-center justify-center">
+                          <video
+                            ref={videoPlayerRef}
+                            key={`${activeLanguageVideo.language}-${activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url}`}
+                            src={api.getAuthenticatedVideoUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
+                            poster={currentDocPage?.image || activeVisual?.dataUrl || activeVisual?.url || undefined}
+                            preload="auto"
+                            controls
+                            playsInline
+                            onLoadedMetadata={() => {
+                              if (videoPlayerRef.current) {
+                                videoPlayerRef.current.playbackRate = videoPlaybackRate;
+                              }
+                            }}
+                            onPlay={() => voiceManagerRef.current?.setLecturePlaying?.(true)}
+                            onPause={() => voiceManagerRef.current?.setLecturePlaying?.(false)}
+                            onTimeUpdate={(e) => {
+                              const t = Math.floor(e.currentTarget.currentTime || 0);
+                              setElapsedSeconds(t);
+                              elapsedSecondsRef.current = t;
+                              if (activeLesson?.id && t > 0 && t % 5 === 0) {
+                                saveLessonPlayback(activeLesson.id, 0, t);
+                              }
+                            }}
+                            onEnded={() => {
+                              voiceManagerRef.current?.setLecturePlaying?.(false);
+                              if (activeLesson?.id && !isLessonDone(activeLesson.id)) {
+                                setCompletedLessonIds((prev) =>
+                                  prev.includes(activeLesson.id) ? prev : [...prev, activeLesson.id]
+                                );
+                                api.saveProgress(course.id, activeLesson.id, true, 100).catch(() => {});
+                              }
+                            }}
+                            className="w-full h-full max-h-full object-contain bg-[#0b1329]"
+                          >
+                            {(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl) && (
+                              <track
+                                kind="subtitles"
+                                src={api.getAuthenticatedVideoUrl(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl)}
+                                srcLang={activeLanguageVideo.language || selectedLanguageCode}
+                                label={currentLangObj.native || selectedLanguageCode.toUpperCase()}
+                                default
+                              />
+                            )}
+                          </video>
+                        </div>
+                        <div className="shrink-0 mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-300 px-1 flex-wrap">
+                          <span>
+                            🎬 AI Course Video • Language: <strong className="text-white uppercase">{activeLanguageVideo.language}</strong>
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <label className="flex items-center gap-1 text-[11px] text-slate-300">
+                              <span>Speed:</span>
+                              <select
+                                value={videoPlaybackRate}
+                                onChange={(e) => {
+                                  const rate = Number(e.target.value) || 1;
+                                  setVideoPlaybackRate(rate);
+                                  if (videoPlayerRef.current) {
+                                    videoPlayerRef.current.playbackRate = rate;
+                                  }
+                                }}
+                                className="bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                              >
+                                <option value={0.75}>0.75x</option>
+                                <option value={1}>1x</option>
+                                <option value={1.25}>1.25x</option>
+                                <option value={1.5}>1.5x</option>
+                              </select>
+                            </label>
+                            {activeLanguageVideo.srtUrl && (
+                              <a
+                                href={api.getAuthenticatedVideoUrl(activeLanguageVideo.srtUrl)}
+                                download={`${activeLanguageVideo.language}.srt`}
+                                className="text-[#ff8c21] hover:underline font-semibold"
+                              >
+                                Download Subtitles (.srt)
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ) : !slideImageLoadError && (currentDocPage?.image || (activeVisual && (activeVisual.dataUrl || activeVisual.url))) ? (
                       <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
                         <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950/80 shadow-lg relative group flex flex-col">
                           <div className={`relative flex-1 min-h-0 flex bg-black/60 ${zoomLevel > 1 || fitToWidth ? 'overflow-auto no-scrollbar items-start justify-center p-1 sm:p-2' : 'overflow-hidden items-center justify-center p-1 sm:p-2'}`}>
@@ -3856,8 +4021,8 @@ const CoursePlayer = ({
                 </div>
               </div>
 
-              {/* Subtitle Caption Overlay */}
-              {showCC && (
+              {/* Subtitle Caption Overlay (only when using slide narration fallback) */}
+              {!(hasAnyCourseVideo && (activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url)) && showCC && (
                 <div className="shrink-0 bg-[#040814]/90 backdrop-blur-md rounded-lg py-1.5 sm:py-2 px-3 sm:px-4 border border-white/10 mt-1.5 sm:mt-2 text-center">
                   <p className="text-xs sm:text-sm text-white font-medium leading-relaxed italic truncate">
                     {loadingExplanation && !explanation
@@ -3868,7 +4033,8 @@ const CoursePlayer = ({
               )}
             </div>
 
-            {/* SLEEK DARK BLUE VIDEO PLAYER CONTROL BAR (ATTACHED IMAGE STYLE) */}
+            {/* SLEEK DARK BLUE VIDEO PLAYER CONTROL BAR (only when using slide narration fallback) */}
+            {!(hasAnyCourseVideo && (activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url)) && (
             <div className="shrink-0 bg-[#081a38] text-white px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 border-t border-white/10 select-none">
               {/* Left Controls: Play/Pause, Volume/Mute, Timestamp */}
               <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -3984,6 +4150,7 @@ const CoursePlayer = ({
                 </button>
               </div>
             </div>
+            )}
           </div>
         </section>
 

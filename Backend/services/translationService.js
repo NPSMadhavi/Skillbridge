@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import aiService from './aiService.js';
+import aiConfig from '../config/aiConfig.js';
 import vectorChunkService from './vectorChunkService.js';
 import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
 import { stripSlidePlaceholders, cleanUnsupportedWords, healBrokenBullets } from '../utils/contentQuality.js';
@@ -76,8 +77,7 @@ class TranslationService {
     if (langInfo.code === 'en') return cleanSource;
 
     const { concept = '', topic = '' } = context;
-    const systemPrompt = `/no_think
-You are a precise technical translator for SkillBridge.
+    const systemPrompt = `You are a precise technical translator for SkillBridge.
 Translate the provided source training content from English into ${langInfo.name} (${langInfo.code}).
 
 STRICT SOURCE-GROUNDING RULES:
@@ -102,7 +102,7 @@ STRICT SOURCE-GROUNDING RULES:
 Source Content to Translate:
 ${block}`;
           const raw = await aiService._callLLM(systemPrompt, userPrompt, false, [], {
-            timeoutMs: 60000,
+            timeoutMs: aiConfig.jsonTimeoutMs,
           });
           const part = cleanUnsupportedWords(stripSlidePlaceholders(String(raw || ''))).trim();
           if (part) translatedParts[i] = part;
