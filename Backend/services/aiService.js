@@ -89,10 +89,19 @@ class AIService {
         });
         const modelsList = modelsRes.data?.models;
         if (Array.isArray(modelsList) && modelsList.length > 0) {
-          const first = modelsList[0];
-          activeModel = first.name || first.model || activeModel;
-          const paramSize = first.details?.parameter_size ? ` (${first.details.parameter_size})` : '';
-          modelDetails = `${activeModel}${paramSize}`;
+          // Report the model SkillBridge actually uses (LLM_CHAT_MODEL), not the first one installed.
+          const nameOf = m => m?.name || m?.model || '';
+          const wanted = aiConfig.chatModel;
+          const match = wanted ? modelsList.find(m => nameOf(m) === wanted) : null;
+          const chosen = match || (wanted ? null : modelsList[0]);
+          if (chosen) {
+            activeModel = nameOf(chosen) || activeModel;
+            const paramSize = chosen.details?.parameter_size ? ` (${chosen.details.parameter_size})` : '';
+            modelDetails = `${activeModel}${paramSize}`;
+          } else {
+            activeModel = wanted;
+            modelDetails = `${wanted} - NOT INSTALLED on the gateway server`;
+          }
         }
       } catch (_) {
         if (!activeModel) {
