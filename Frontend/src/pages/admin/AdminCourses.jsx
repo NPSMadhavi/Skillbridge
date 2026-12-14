@@ -34,11 +34,9 @@ const AdminCourses = () => {
   const [viewingCourse, setViewingCourse] = useState(null)
   const [viewDetailsLoading, setViewDetailsLoading] = useState(false)
 
-  // Multilingual AI Avatar Video Generation state
+  // Lesson video generation state (one slides + voice video per lesson)
   const [videoStatus, setVideoStatus] = useState(null)
   const [videoGenerating, setVideoGenerating] = useState(false)
-  const [videoAvatarProfile, setVideoAvatarProfile] = useState('female_teacher_01')
-  const [videoLayout, setVideoLayout] = useState('avatar_with_slides')
   const [videoLanguages, setVideoLanguages] = useState(['en', 'te', 'ta', 'bn', 'hi'])
 
 
@@ -129,7 +127,7 @@ const AdminCourses = () => {
           })
           const nextSt = String(res.videoGeneration.status || '').toUpperCase()
           if (nextSt === 'COMPLETED') {
-            toast.success('Multilingual AI Avatar videos are ready!')
+            toast.success('Lesson videos are ready!')
             fetchCourses()
           } else if (nextSt === 'FAILED') {
             toast.error(res.videoGeneration.error || 'Video generation failed.')
@@ -151,17 +149,13 @@ const AdminCourses = () => {
     try {
       const res = await api.generateCourseVideos(viewingCourse.id, {
         languages: videoLanguages,
-        avatarProfile: videoAvatarProfile,
-        layout: videoLayout,
       })
       setVideoStatus({
         status: res.status || 'QUEUED',
         progress: 5,
         languages: res.languages || videoLanguages,
-        avatarProfile: res.avatarProfile || videoAvatarProfile,
-        layout: res.layout || videoLayout,
       })
-      toast.info('AI Avatar video generation queued in background.')
+      toast.info('Lesson video generation started in the background.')
     } catch (err) {
       toast.error(err.message || 'Failed to start video generation.')
     } finally {
@@ -849,16 +843,16 @@ const AdminCourses = () => {
 
                 return (
                   <div className="space-y-4">
-                    {/* Multilingual AI Avatar Video Generation Panel */}
+                    {/* Lesson video generation panel */}
                     <div className="rounded-xl border border-line bg-ink/60 p-3.5 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-fg flex items-center gap-1.5">
                             <span>🎬</span>
-                            <span>Multilingual AI Avatar Video</span>
+                            <span>Lesson Videos</span>
                           </p>
                           <p className="text-[11px] text-muted">
-                            Generate MP4 lessons with Microsoft Neural voice &amp; subtitles
+                            One video per lesson: teacher slides, voice and subtitles, timed to the lesson narration
                           </p>
                         </div>
                         <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
@@ -887,7 +881,12 @@ const AdminCourses = () => {
                               />
                             </div>
                             <p className="text-[10px] text-muted">
-                              {st.replace(/_/g, ' ')} ({videoStatus?.progress || 0}%)...
+                              {videoStatus?.lessonsTotal
+                                ? `Lesson ${Math.min((videoStatus.lessonsDone || 0) + 1, videoStatus.lessonsTotal)} of ${videoStatus.lessonsTotal}`
+                                  + (videoStatus.currentLessonTitle ? ` · ${videoStatus.currentLessonTitle}` : '')
+                                  + ` · ${st.replace(/_/g, ' ').toLowerCase()}`
+                                  + (videoStatus.stageLanguage ? ` (${String(videoStatus.stageLanguage).toUpperCase()})` : '')
+                                : `${st.replace(/_/g, ' ')} (${videoStatus?.progress || 0}%)...`}
                             </p>
                           </div>
                         )
@@ -899,45 +898,37 @@ const AdminCourses = () => {
                         </p>
                       )}
 
-                      {videoStatus?.status === 'COMPLETED' && videoStatus?.videos && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {Object.keys(videoStatus.videos).map((langCode) => (
-                            <span
-                              key={langCode}
-                              className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400"
-                            >
-                              {langCode}.mp4 ✓
-                            </span>
-                          ))}
-                        </div>
+                      {Array.isArray(videoStatus?.failedLessons) && videoStatus.failedLessons.length > 0 && (
+                        <p className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                          {videoStatus.failedLessons.length} lesson video(s) failed. Generate again to retry them.
+                        </p>
                       )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        <label className="space-y-1">
-                          <span className="text-[10px] font-semibold text-muted uppercase">Avatar Profile</span>
-                          <select
-                            value={videoAvatarProfile}
-                            onChange={(e) => setVideoAvatarProfile(e.target.value)}
-                            className="w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs text-fg"
-                          >
-                            <option value="female_teacher_01">Female Teacher (female_teacher_01)</option>
-                            <option value="male_teacher_01">Male Teacher (male_teacher_01)</option>
-                          </select>
-                        </label>
-                        <label className="space-y-1">
-                          <span className="text-[10px] font-semibold text-muted uppercase">Video Layout</span>
-                          <select
-                            value={videoLayout}
-                            onChange={(e) => setVideoLayout(e.target.value)}
-                            className="w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs text-fg"
-                          >
-                            <option value="avatar_with_slides">Avatar + Slides (auto-fallback if 8096 offline)</option>
-                            <option value="pip">Picture-in-Picture (PiP)</option>
-                            <option value="fullscreen_avatar">Fullscreen Avatar</option>
-                            <option value="slides_with_audio">Slides with Audio</option>
-                          </select>
-                        </label>
-                      </div>
+                      {(() => {
+                        const outputs = (Array.isArray(videoStatus?.outputs) ? videoStatus.outputs : [])
+                          .filter((o) => o && o.lessonId != null)
+                        if (!outputs.length) return null
+                        const byLang = outputs.reduce((acc, o) => {
+                          const code = String(o.languageCode || 'en').toLowerCase()
+                          acc[code] = acc[code] || { count: 0, seconds: 0 }
+                          acc[code].count += 1
+                          acc[code].seconds += Number(o.durationSec || 0)
+                          return acc
+                        }, {})
+                        return (
+                          <div className="flex flex-wrap gap-1.5">
+                            {Object.entries(byLang).map(([code, info]) => (
+                              <span
+                                key={code}
+                                className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400"
+                              >
+                                {code}: {info.count} lesson{info.count === 1 ? '' : 's'}
+                                {info.seconds > 0 ? ` · ${Math.round(info.seconds / 60)} min` : ''} ✓
+                              </span>
+                            ))}
+                          </div>
+                        )
+                      })()}
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap gap-1.5">
@@ -983,7 +974,7 @@ const AdminCourses = () => {
                           >
                             {videoGenerating
                               ? 'Queuing...'
-                              : (videoStatus?.status === 'COMPLETED' ? 'Regenerate AI Videos' : 'Generate AI Videos')}
+                              : (videoStatus?.status === 'COMPLETED' ? 'Regenerate Lesson Videos' : 'Generate Lesson Videos')}
                           </button>
                         </div>
                       </div>

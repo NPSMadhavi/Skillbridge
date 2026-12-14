@@ -66,6 +66,31 @@ function buildConfig() {
       contextChars: int('TUTOR_CONTEXT_CHARS', 4000),
     },
 
+    // Teacher video lecture (lesson "explain"): prompt template file and its version tag.
+    // Changing LECTURE_STYLE makes every lesson regenerate its cached lecture once.
+    lecture: {
+      promptFile: str('TEACHER_LECTURE_PROMPT_FILE', 'prompts/teacher-lecture.md'),
+      style: str('LECTURE_STYLE', 'beats-v1'),
+      minBeats: Math.max(1, int('LECTURE_MIN_BEATS', 3)),
+      maxBeats: Math.max(1, int('LECTURE_MAX_BEATS', 5)),
+      sourceChars: int('LECTURE_SOURCE_CHARS', 6000),
+    },
+
+    // Course videos (rendered by the gateway's video-generation engines)
+    video: {
+      autoGenerate: bool('AUTO_GENERATE_COURSE_VIDEO', true),
+      languages: str('VIDEO_LANGUAGES', 'en,te,ta,bn,hi')
+        .split(',').map((l) => l.trim().toLowerCase()).filter(Boolean),
+      // slides + ARIA's voice + subtitles. The avatar engine is not installed on the server.
+      layout: str('VIDEO_LAYOUT', 'slides_with_audio'),
+      jobTimeoutMs: int('VIDEO_JOB_TIMEOUT_MS', 45 * 60 * 1000),
+      // SkillBridge's own extracted text (with image descriptions) is sent to the video engine.
+      // The original file is attached only when that text is shorter than this, or always if
+      // VIDEO_SEND_SOURCE_FILE=true.
+      minTextChars: int('VIDEO_MIN_TEXT_CHARS', 300),
+      sendSourceFile: bool('VIDEO_SEND_SOURCE_FILE', false),
+    },
+
     vision: {
       // Vision model on the same GPU server (e.g. qwen2.5vl:7b). gpt-oss cannot read images.
       model: str('LLM_VISION_MODEL'),

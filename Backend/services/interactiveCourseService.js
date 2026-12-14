@@ -11,6 +11,24 @@
 
 import { stripSlidePlaceholders, cleanUnsupportedWords, healBrokenBullets, validateCleanedContent } from '../utils/contentQuality.js';
 import aiService from './aiService.js';
+import aiConfig from '../config/aiConfig.js';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const BACKEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Teacher lecture prompt template (TEACHER_LECTURE_PROMPT_FILE), read on each call so edits apply without a restart. */
+function loadLecturePromptTemplate() {
+  const file = path.isAbsolute(aiConfig.lecture.promptFile)
+    ? aiConfig.lecture.promptFile
+    : path.join(BACKEND_DIR, aiConfig.lecture.promptFile);
+  return fs.readFileSync(file, 'utf-8');
+}
+
+function fillTemplate(template, values) {
+  return template.replace(/\{\{\s*([A-Z_]+)\s*\}\}/g, (match, key) => (key in values ? String(values[key]) : match));
+}
 import { detectDominantScript, resolveLanguageInfo } from '../utils/language.js';
 import microsoftNeuralTts, { VOICE_CONFIG, PRONUNCIATION_DICTIONARY } from './microsoftNeuralTtsService.js';
 
@@ -85,6 +103,146 @@ export class InteractiveCourseService {
         ? 'High pedagogical originality: Explains concepts, procedures, and context rather than reciting slides verbatim.'
         : `Excessive similarity (${Math.round(similarity * 100)}% > ${Math.round(this.auditThreshold * 100)}%): Narration reads source material too verbatim.`
     };
+  }
+
+  /**
+   * Builds the source material block shared by both lecture styles: cleaned lesson text plus
+   * slide headings, tables, image/diagram descriptions and speaker notes.
+   */
+  _lectureSource(sourceContent, slideContext, maxChars) {
+    const { cleanedText } = this.cleanAndHealContent(sourceContent);
+    const effectiveSource = (cleanedText || stripSlidePlaceholders(sourceContent)).slice(0, maxChars);
+    const sections = [];
+    if (slideContext) {
+      if (slideContext.headings?.length) sections.push(`Slide Headings: ${slideContext.headings.join(' | ')}`);
+      if (slideContext.tables?.length) sections.push(`Tables / Charts Data:\n${slideContext.tables.slice(0, 3).join('\n')}`);
+      if (slideContext.visualDescriptions?.length) {
+        sections.push(`Images / Diagrams (what each picture shows):\n${slideContext.visualDescriptions.map((v, i) => `- Visual ${i + 1}: ${v}`).join('\n')}`);
+      } else if (slideContext.hasImagesWithoutText) {
+        sections.push('Images / Diagrams Notice: this lesson has pictures whose details could not be read. Do not guess what they show.');
+      }
+      if (slideContext.speakerNotes) sections.push(`Instructor Speaker Notes: ${String(slideContext.speakerNotes).slice(0, 600)}`);
+    }
+    return { effectiveSource, contextBlock: sections.length ? `\n\nADDITIONAL SLIDE CONTEXT:\n${sections.join('\n')}` : '' };
+  }
+
+  /**
+   * Teacher video lecture as 3-5 teaching beats (hook, walkthrough, common mistake, quick check),
+   * using the editable prompt in prompts/teacher-lecture.md.
+   * Returns { narration, beats, lessonTitle, style }; narration is the spoken text of all beats.
+   * Falls back to the single-block lecture when the model does not return usable beats.
+   */
+  /**
+   * Live class: judge a student's answer to a beat's check question and write the short
+   * spoken feedback ARIA gives before moving on. Grounded only in that beat's narration.
+   * Returns { correct: 'yes' | 'partly' | 'no' | null, feedback }.
+   */
+  async evaluateCheckAnswer({ question, answer, beatNarration = '', lessonTitle = '', language = 'en', aiTutorName = 'ARIA', signal, timeoutMs } = {}) {
+    const langInfo = resolveLanguageInfo(language);
+    const q = String(question || '').trim().slice(0, 400);
+    const a = String(answer || '').trim().slice(0, 600);
+    const lesson = String(beatNarration || '').trim().slice(0, 2000);
+    if (!q || !a) throw new Error('question and answer are required');
+
+    const systemPrompt = [
+      `You are ${aiTutorName}, a friendly workplace trainer teaching a live class.`,
+      'You just asked the class a check question and a student answered. Judge the answer using ONLY the lesson text you taught.',
+      'First work out the expected answer from the lesson text. Then compare the MEANING of the student\'s answer with it.',
+      'The student may answer in any language or script (for example English words written in Hindi letters, or the reverse), in one word or a phrase: the same meaning is correct.',
+      'Be generous with wording: an answer that gives the right idea in different words is correct.',
+      `Then write the feedback you will say out loud, in ${langInfo.name}: one or two short sentences, no markdown, no lists.`,
+      'If correct: praise briefly and add one detail from the lesson that reinforces it.',
+      'If partly correct: say what was right, then give the missing part from the lesson.',
+      'If wrong or unrelated: stay kind, give the correct answer from the lesson in one sentence.',
+      'Never invent facts that are not in the lesson text.',
+      'Return ONLY JSON, keys in this order: {"expected_answer":"...","correct":"yes|partly|no","feedback":"..."}'
+    ].join('\n');
+    const userPrompt = `Lesson: "${lessonTitle}"\n\nWhat you taught:\n${lesson || '(not available: judge from the question alone)'}\n\nCheck question: ${q}\nStudent's answer: ${a}`;
+
+    const raw = await aiService._callLLM(systemPrompt, userPrompt, true, [], {
+      signal,
+      timeoutMs: timeoutMs || aiConfig.tutor.timeoutMs
+    });
+    const parsed = aiService._parseJsonObject(raw) || {};
+    const verdict = String(parsed.correct ?? '').toLowerCase();
+    const correct = ['yes', 'true', 'correct'].includes(verdict) ? 'yes'
+      : ['partly', 'partial', 'partially'].includes(verdict) ? 'partly'
+      : ['no', 'false', 'wrong', 'incorrect'].includes(verdict) ? 'no' : null;
+    const feedback = cleanUnsupportedWords(String(parsed.feedback || '')).replace(/[*#_`]/g, '').trim();
+    if (!feedback) throw new Error('The model returned no feedback');
+    return { correct, feedback };
+  }
+
+  async generateTeacherLectureBeats(lessonTitle, courseTitle, sourceContent, options = {}) {
+    const {
+      language = 'en',
+      aiTutorName = 'ARIA',
+      courseId = '',
+      previousConcept = '',
+      nextConcept = '',
+      slideContext = null
+    } = options;
+    const langInfo = resolveLanguageInfo(language);
+    const { minBeats, maxBeats, sourceChars, style } = aiConfig.lecture;
+
+    try {
+      const systemPrompt = fillTemplate(loadLecturePromptTemplate(), {
+        TUTOR_NAME: aiTutorName,
+        COURSE_NAME: courseTitle || 'this course',
+        COURSE_ID: courseId,
+        LANGUAGE: langInfo.name
+      });
+      const { effectiveSource, contextBlock } = this._lectureSource(sourceContent, slideContext, sourceChars);
+      const continuity = [
+        previousConcept ? `The previous lesson was "${previousConcept}": connect to it briefly, do not greet the student again.` : 'This is the start of the lecture: open with a natural hook, not "Welcome to this course".',
+        nextConcept ? `The next lesson is "${nextConcept}": close the last beat with one short sentence naming it. Do not describe its content; you have not seen it.` : 'End the last beat with a memorable takeaway.',
+        'Every beat must name one common mistake learners make with that point, taken from or clearly implied by the source.',
+        'Every beat must teach something from the source material; do not spend a beat only on a summary or a preview.',
+        langInfo.code !== 'en' ? `Write spoken_narration, slide_content and check_question in ${langInfo.name}. English acronyms that appear in the source stay in English; do not add acronyms that are not in the source.` : '',
+        'Each spoken_narration is 60 to 110 words (about 30 to 45 seconds spoken) and covers all four parts: hook, walkthrough with an example from the source, common mistake, and a lead-in to the check question.',
+        'If a picture is described in the context, explain what it shows as part of a beat.'
+      ].filter(Boolean).join('\n');
+      const userPrompt = `Lesson: "${lessonTitle}"\n${continuity}\n\nSource material:\n${effectiveSource}${contextBlock}\n\nReturn the JSON now.`;
+
+      const started = Date.now();
+      const raw = await aiService._callLLM(systemPrompt, userPrompt, true, [], options);
+      const parsed = aiService._parseJsonObject(raw);
+      const beats = (Array.isArray(parsed?.beats) ? parsed.beats : [])
+        .map((b, i) => {
+          const slide = b?.slide_content || {};
+          return {
+            beat_number: i + 1,
+            topic_heading: cleanUnsupportedWords(stripSlidePlaceholders(String(b?.topic_heading || ''))).trim(),
+            duration_estimate_sec: Number(b?.duration_estimate_sec) || null,
+            spoken_narration: cleanUnsupportedWords(stripSlidePlaceholders(String(b?.spoken_narration || ''))).trim(),
+            slide_content: {
+              headline: String(slide.headline || '').trim(),
+              bullets: (Array.isArray(slide.bullets) ? slide.bullets : []).map(x => String(x).trim()).filter(Boolean).slice(0, 4),
+              callout_tip: String(slide.callout_tip || '').trim()
+            },
+            check_question: String(b?.check_question || '').trim()
+          };
+        })
+        .filter(b => b.spoken_narration.length >= 40)
+        .slice(0, maxBeats);
+
+      if (beats.length < Math.min(minBeats, 2)) {
+        throw new Error(`model returned ${beats.length} usable beat(s)`);
+      }
+      // Spoken lecture: each beat's narration, followed by its quick-check question if not already said.
+      const narration = beats.map(b => {
+        const q = b.check_question;
+        const hasQ = q && b.spoken_narration.toLowerCase().includes(q.toLowerCase().slice(0, 25));
+        return q && !hasQ ? `${b.spoken_narration} ${q}` : b.spoken_narration;
+      }).join('\n\n');
+      console.log(`[AI Teaching] Beat lecture "${lessonTitle}" (${langInfo.code}): ${beats.length} beats, ${narration.length} chars in ${Date.now() - started}ms.`);
+      return { narration, beats, lessonTitle: String(parsed?.lesson_title || lessonTitle).trim(), style };
+    } catch (err) {
+      if (options.signal?.aborted) throw err;
+      console.warn(`[AI Teaching] Beat lecture unavailable for "${lessonTitle}" (${err.message}). Using single-block lecture.`);
+      const narration = await this.generateTeacherLecture(lessonTitle, courseTitle, sourceContent, options);
+      return { narration, beats: null, lessonTitle, style: 'markdown' };
+    }
   }
 
   /**

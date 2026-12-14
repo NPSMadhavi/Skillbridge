@@ -494,53 +494,77 @@ async function processCourseDocumentInBackground({
   }
 }
 
-async function resolveCompanyAvatarProfile(tenantCode) {
-  if (!tenantCode) return 'female_teacher_01';
+// Lesson videos are narrated with the company's ARIA voice gender, like the course player.
+async function resolveCompanyVoiceGender(tenantCode) {
+  if (!tenantCode) return 'female';
   try {
     const company = await masterPrisma.company.findFirst({
       where: { OR: [{ slug: tenantCode }, { id: tenantCode }] },
       select: { aiVoiceGender: true },
     });
-    return String(company?.aiVoiceGender || '').toUpperCase() === 'MALE'
-      ? 'male_teacher_01'
-      : 'female_teacher_01';
+    return String(company?.aiVoiceGender || '').toUpperCase() === 'MALE' ? 'male' : 'female';
   } catch {
-    return 'female_teacher_01';
+    return 'female';
   }
 }
 
-function triggerBackgroundCourseVideoGeneration({ targetPrisma, courseId, title, fileName, tenantCode }) {
-  if (process.env.AUTO_GENERATE_COURSE_VIDEO === 'false') return;
+/**
+ * Make sure a lesson has English lecture beats in the current style, generating and saving them
+ * through the same code path the course player uses (explainLessonHandler).
+ */
+async function ensureLessonBeats(targetPrisma, courseId, lesson) {
+  const stored = lesson?.lectureBeats?.en;
+  if (lesson?.lectureStyles?.en === aiConfig.lecture.style && Array.isArray(stored) && stored.length) return stored;
+  let statusCode = 200;
+  let body = null;
+  const res = {
+    setHeader() {},
+    status(code) { statusCode = code; return res; },
+    json(payload) { body = payload; return res; },
+  };
+  await explainLessonHandler({
+    params: { id: String(courseId), lessonId: String(lesson.id) },
+    body: { lessonTitle: lesson.title, language: 'en' },
+    prisma: targetPrisma,
+    user: null,
+  }, res);
+  if (statusCode >= 400) throw new Error(body?.error || `Lecture generation failed (${statusCode})`);
+  return Array.isArray(body?.beats) && body.beats.length ? body.beats : null;
+}
+
+/**
+ * Background: one video per lesson, built from the lesson's beats, so each video lasts exactly as
+ * long as that lesson's narration. Lessons are rendered one after another.
+ */
+export async function generateLessonVideosForCourse({ targetPrisma, courseId, languages = aiConfig.video.languages, layout = aiConfig.video.layout, lessonIds = null, tenantCode = null }) {
+  const voiceGender = await resolveCompanyVoiceGender(tenantCode);
+  const record = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
+  const curr = typeof record?.curriculum === 'string' ? JSON.parse(record.curriculum) : (record?.curriculum || {});
+  const allLessons = Array.isArray(curr.lessons) ? curr.lessons : [];
+  const wanted = Array.isArray(lessonIds) && lessonIds.length
+    ? allLessons.filter((l) => lessonIds.map(String).includes(String(l.id)))
+    : allLessons;
+  const lessons = wanted.map((lesson) => ({
+    id: lesson.id,
+    title: lesson.title,
+    number: allLessons.indexOf(lesson) + 1,
+    getBeats: async () => {
+      // Re-read: an earlier lesson's generation (or a student) may have saved beats meanwhile.
+      const fresh = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
+      const freshCurr = typeof fresh?.curriculum === 'string' ? JSON.parse(fresh.curriculum) : (fresh?.curriculum || {});
+      const freshLesson = (freshCurr.lessons || []).find((l) => String(l.id) === String(lesson.id)) || lesson;
+      return ensureLessonBeats(targetPrisma, courseId, freshLesson);
+    },
+  }));
+  if (!lessons.length) throw new Error('This course has no lessons to make videos for.');
+  return videoGenerationService.generateAndSyncLessonVideos({ targetPrisma, courseId, lessons, languages, layout, voiceGender });
+}
+
+function triggerBackgroundCourseVideoGeneration({ targetPrisma, courseId, tenantCode }) {
+  if (!aiConfig.video.autoGenerate) return;
   setImmediate(async () => {
     try {
-      const courseRecord = await targetPrisma.course.findUnique({
-        where: { id: courseId },
-        select: { title: true, fileName: true, fileText: true },
-      });
-      if (!courseRecord) return;
-
-      const persistedPath = path.join(
-        process.cwd(),
-        'uploads',
-        'courses',
-        String(courseId),
-        path.basename(fileName || courseRecord.fileName || '')
-      );
-      const ext = path.extname(persistedPath).toLowerCase();
-      const supportsFileUpload = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'].includes(ext) && fs.existsSync(persistedPath);
-      const avatarProfile = await resolveCompanyAvatarProfile(tenantCode);
-
-      await videoGenerationService.generateAndSyncCourseVideos({
-        targetPrisma,
-        courseId,
-        title: title || courseRecord.title,
-        text: courseRecord.fileText || '',
-        filePath: supportsFileUpload ? persistedPath : null,
-        fileName: courseRecord.fileName || fileName,
-        languages: ['en', 'te', 'ta', 'bn', 'hi'],
-        avatarProfile,
-        layout: 'avatar_with_slides',
-      });
+      await generateLessonVideosForCourse({ targetPrisma, courseId, tenantCode });
     } catch (err) {
       console.warn(`[VideoGen] Auto-generation notice for course ${courseId}:`, err.message);
     }
@@ -722,50 +746,27 @@ router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), a
     const targetPrisma = req.prisma || prisma;
     const course = await targetPrisma.course.findUnique({
       where: { id: req.params.id },
-      select: { id: true, title: true, fileName: true, fileText: true, curriculum: true },
+      select: { id: true, curriculum: true },
     });
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
-    const {
-      languages = ['en', 'te', 'ta', 'bn', 'hi'],
-      avatarProfile,
-      layout = 'avatar_with_slides',
-    } = req.body || {};
-
-    const resolvedAvatar = avatarProfile || await resolveCompanyAvatarProfile(req.tenantCode);
-    const persistedPath = path.join(
-      process.cwd(),
-      'uploads',
-      'courses',
-      String(course.id),
-      path.basename(course.fileName || '')
-    );
-    const ext = path.extname(persistedPath).toLowerCase();
-    const hasDocFile = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'].includes(ext) && fs.existsSync(persistedPath);
+    const requested = Array.isArray(req.body?.languages) ? req.body.languages.map((l) => String(l).toLowerCase()) : [];
+    const languages = requested.length ? requested : aiConfig.video.languages;
+    const lessonIds = Array.isArray(req.body?.lessonIds) ? req.body.lessonIds : null;
+    // One video per lesson: slides + ARIA's voice + subtitles (no avatar engine on the server).
+    const layout = aiConfig.video.layout;
 
     res.status(202).json({
-      message: 'Multilingual AI video generation queued.',
+      message: 'Lesson videos queued.',
       courseId: course.id,
       status: 'QUEUED',
       languages,
-      avatarProfile: resolvedAvatar,
       layout,
     });
 
     setImmediate(() => {
-      videoGenerationService.generateAndSyncCourseVideos({
-        targetPrisma,
-        courseId: course.id,
-        title: course.title,
-        text: course.fileText || '',
-        filePath: hasDocFile ? persistedPath : null,
-        fileName: course.fileName,
-        languages,
-        avatarProfile: resolvedAvatar,
-        layout,
-      }).catch((err) => {
-        console.warn(`[VideoGen] Manual trigger failed for ${course.id}:`, err.message);
-      });
+      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, layout, lessonIds, tenantCode: req.tenantCode })
+        .catch((err) => console.warn(`[VideoGen] Manual trigger failed for ${course.id}:`, err.message));
     });
   } catch (err) {
     console.error('[VideoGen] Failed to trigger generation:', err);
@@ -2466,7 +2467,47 @@ router.post('/:id/chunks/:chunkId/translate', optionalAuthenticateToken, async (
 });
 
 // 4. Generate AI concept explanation for a specific lesson/chapter using RAG Vector DB with Database Persistence Cache
-router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (req, res) => {
+// Live class: ARIA checks a student's answer to a beat's check question and replies with short feedback.
+router.post('/:id/lessons/:lessonId/check-answer', optionalAuthenticateToken, async (req, res) => {
+  try {
+    const { question, answer, beatIndex, beatNarration, language, aiName } = req.body || {};
+    if (!String(question || '').trim() || !String(answer || '').trim()) {
+      return res.status(400).json({ error: 'question and answer are required.' });
+    }
+    const targetLangInfo = resolveLanguageInfo(language || req.user?.preferredLanguage);
+
+    // Ground the feedback in the beat the server generated, not only in what the browser sent.
+    let lessonTitle = '';
+    let narration = String(beatNarration || '');
+    try {
+      const { course } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+      const curr = typeof course?.curriculum === 'string' ? JSON.parse(course.curriculum) : (course?.curriculum || {});
+      const lesson = (curr.lessons || []).find((l) => String(l.id) === String(req.params.lessonId));
+      lessonTitle = lesson?.title || '';
+      const beats = lesson?.lectureBeats?.[targetLangInfo.code];
+      const stored = Array.isArray(beats) ? beats[Number(beatIndex)] : null;
+      if (stored?.spoken_narration) narration = stored.spoken_narration;
+    } catch (_) { /* the browser-sent narration is still enough to answer */ }
+
+    const result = await interactiveCourseService.evaluateCheckAnswer({
+      question,
+      answer,
+      beatNarration: narration,
+      lessonTitle,
+      language: targetLangInfo.code,
+      aiTutorName: String(aiName || 'ARIA').trim() || 'ARIA',
+      timeoutMs: aiConfig.tutor.timeoutMs
+    });
+    res.json(result);
+  } catch (err) {
+    console.warn('[Check Answer] notice:', err.message);
+    res.status(503).json({ error: 'Could not check the answer right now.' });
+  }
+});
+
+router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, (req, res) => explainLessonHandler(req, res));
+
+async function explainLessonHandler(req, res) {
   const fetchStartTime = Date.now();
   try {
     let { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
@@ -2545,7 +2586,8 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
         cachedExplanation.trim().length > 50 &&
         textMatchesLanguage(cachedExplanation, targetLangInfo.code) &&
         !isRawSlideBulletNoise(cachedExplanation) &&
-        matchingLesson.isAiTaught === true
+        matchingLesson.isAiTaught === true &&
+        matchingLesson.lectureStyles?.[targetLangInfo.code] === aiConfig.lecture.style
       ) {
         const fetchDuration = Date.now() - fetchStartTime;
         const cleanCached = String(cachedExplanation)
@@ -2563,6 +2605,8 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
           suggested_next_transition: 'Proceed to the next section when ready.',
           visuals: matchingLesson.visuals || [],
           sourceSlides: matchingLesson.sourceSlides || [],
+          beats: matchingLesson.lectureBeats?.[targetLangInfo.code] || null,
+          lecture_style: aiConfig.lecture.style,
           language: targetLangInfo,
           cached: true,
           fetchDurationMs: fetchDuration
@@ -2630,7 +2674,11 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
       });
     }
 
-    const storedScript = matchingLesson?.explanation || matchingLesson?.explanations?.en;
+    // An English lecture in the current style is a good source for other languages; an older-style
+    // lecture is not, so regeneration then starts from the document chunks.
+    const storedScript = matchingLesson?.lectureStyles?.en === aiConfig.lecture.style
+      ? (matchingLesson?.explanations?.en || matchingLesson?.explanation)
+      : null;
     const hasCleanStored = typeof storedScript === 'string' && storedScript.trim().length > 50 && !isRawSlideBulletNoise(storedScript);
     let chunks = [];
     try {
@@ -2655,6 +2703,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
 
     // Synthesize structured blackboard lesson notes using the AI Teacher Engine
     let explanation;
+    let lectureBeats = null;
     let usedMockFallback = false;
     let aiGenerationSucceeded = false;
     const sourceScript = hasCleanStored ? storedScript : synthesizeLessonFromDbChunks(effectiveLessonTitle, chunks, course.title, matchingLesson);
@@ -2699,9 +2748,11 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
       const timeoutPromise = new Promise((_, reject) => {
         lectureTimer = setTimeout(() => reject(new Error(`Teacher lecture generation timeout (${aiConfig.jsonTimeoutMs}ms)`)), aiConfig.jsonTimeoutMs);
       });
-      explanation = await Promise.race([
-        interactiveCourseService.generateTeacherLecture(effectiveLessonTitle, course.title, sourceScript, {
+      const lecture = await Promise.race([
+        interactiveCourseService.generateTeacherLectureBeats(effectiveLessonTitle, course.title, sourceScript, {
           language: targetLangInfo.code,
+          aiTutorName: String(req.body.aiName || req.body.assistantName || 'ARIA').trim() || 'ARIA',
+          courseId: course.id,
           previousConcept,
           nextConcept,
           slideContext,
@@ -2711,6 +2762,8 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
         }),
         timeoutPromise
       ]);
+      explanation = lecture.narration;
+      lectureBeats = lecture.beats;
       const finalAudit = interactiveCourseService.auditNarrationQuality(sourceScript, explanation);
       aiGenerationSucceeded = Boolean(explanation && explanation.trim().length >= 50 && finalAudit.passesAudit);
     } catch (lectureErr) {
@@ -2760,6 +2813,8 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
             if (textMatchesLanguage(explanation, targetLangInfo.code) || targetLangInfo.code === 'en') {
               targetLesson.isAiTaught = aiGenerationSucceeded;
               targetLesson.explanations[targetLangInfo.code] = explanation;
+              targetLesson.lectureStyles = { ...(targetLesson.lectureStyles || {}), [targetLangInfo.code]: lectureBeats ? aiConfig.lecture.style : 'markdown' };
+              targetLesson.lectureBeats = { ...(targetLesson.lectureBeats || {}), [targetLangInfo.code]: lectureBeats };
               if (targetLangInfo.code === 'en') {
                 targetLesson.explanation = explanation;
               }
@@ -2787,6 +2842,8 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
       suggested_next_transition: 'Proceed to the next section when ready.',
       visuals: uniqueVisuals,
       sourceSlides: matchingLesson?.sourceSlides || [],
+      beats: lectureBeats,
+      lecture_style: lectureBeats ? aiConfig.lecture.style : 'markdown',
       language: targetLangInfo,
       isAiTaught: aiGenerationSucceeded,
       cached: false,
@@ -2797,7 +2854,7 @@ router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, async (
     console.error('Failed to generate dynamic lesson guide:', error);
     res.status(500).json({ error: 'Failed to generate custom lesson guide.' });
   }
-});
+}
 
 // 4c. Generate structured Qwen explanation for a specific page/slide in the universal document viewer
 router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req, res) => {

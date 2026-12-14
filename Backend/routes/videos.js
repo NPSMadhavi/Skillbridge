@@ -2,9 +2,10 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import prisma from '../config/prisma.js';
-import masterPrisma from '../config/masterPrisma.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 import videoGenerationService from '../services/videoGenerationService.js';
+import aiConfig from '../config/aiConfig.js';
+import { generateLessonVideosForCourse } from './courses.js';
 
 const router = express.Router();
 
@@ -63,6 +64,7 @@ function collectPublishedVideoOutputs(course) {
         videoUrl: `/api/v1/videos/${id}/stream`,
         subtitleUrl: out.subtitleUrl || `/api/v1/videos/${id}/subtitles`,
         durationSec: out.durationSec || out.durationSeconds || null,
+        scenes: Array.isArray(out.scenes) ? out.scenes : null,
         isPublished: true,
       });
     }
@@ -172,96 +174,26 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
     const targetPrisma = req.prisma || prisma;
     const course = await targetPrisma.course.findUnique({
       where: { id: req.params.courseId },
-      select: { id: true, title: true, fileName: true, fileText: true, curriculum: true },
+      select: { id: true },
     });
     if (!course) {
       return res.status(404).json({ error: 'Course not found.' });
     }
-
-    const {
-      languages = ['en', 'te', 'ta', 'bn', 'hi'],
-      avatarProfile,
-      layout = 'avatar_with_slides',
-    } = req.body || {};
-
-    let resolvedAvatar = avatarProfile || 'female_teacher_01';
-    if (!avatarProfile && req.tenantCode) {
-      try {
-        const company = await masterPrisma.company.findFirst({
-          where: { OR: [{ slug: req.tenantCode }, { id: req.tenantCode }] },
-          select: { aiVoiceGender: true },
-        });
-        if (String(company?.aiVoiceGender || '').toUpperCase() === 'MALE') {
-          resolvedAvatar = 'male_teacher_01';
-        }
-      } catch (_) {}
-    }
-
-    const persistedPath = path.join(
-      process.cwd(),
-      'uploads',
-      'courses',
-      String(course.id),
-      path.basename(course.fileName || '')
-    );
-    const ext = path.extname(persistedPath).toLowerCase();
-    const hasDocFile = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'].includes(ext) && fs.existsSync(persistedPath);
+    const requested = Array.isArray(req.body?.languages) ? req.body.languages.map((l) => String(l).toLowerCase()) : [];
+    const languages = requested.length ? requested : aiConfig.video.languages;
+    const lessonIds = Array.isArray(req.body?.lessonIds) ? req.body.lessonIds : null;
 
     res.status(202).json({
-      message: 'Video project queued for generation.',
+      message: 'Lesson videos queued for generation.',
       courseId: course.id,
       status: 'QUEUED',
       languages,
-      avatarProfile: resolvedAvatar,
-      layout,
+      layout: aiConfig.video.layout,
     });
 
-    setImmediate(async () => {
-      try {
-        const finalState = await videoGenerationService.generateAndSyncCourseVideos({
-          targetPrisma,
-          courseId: course.id,
-          title: course.title,
-          text: course.fileText || '',
-          filePath: hasDocFile ? persistedPath : null,
-          fileName: course.fileName,
-          languages,
-          avatarProfile: resolvedAvatar,
-          layout,
-        });
-
-        if (finalState?.status === 'COMPLETED' && finalState?.videos) {
-          const fresh = await targetPrisma.course.findUnique({
-            where: { id: course.id },
-            select: { curriculum: true },
-          });
-          const curr = parseCurriculum(fresh?.curriculum);
-          const outputs = Object.entries(finalState.videos).map(([lang, entry]) => {
-            const id = buildVideoId(course.id, lang);
-            return {
-              id,
-              courseId: course.id,
-              lessonId: null,
-              lessonNumber: null,
-              languageCode: lang,
-              videoUrl: `/api/v1/videos/${id}/stream`,
-              subtitleUrl: `/api/v1/videos/${id}/subtitles`,
-              durationSec: entry.durationSeconds || null,
-              isPublished: true,
-            };
-          });
-          curr.videoGeneration = {
-            ...(curr.videoGeneration || {}),
-            outputs,
-          };
-          await targetPrisma.course.update({
-            where: { id: course.id },
-            data: { curriculum: curr },
-          });
-        }
-      } catch (bgErr) {
-        console.warn(`[VideoProject] Background generation failed for ${course.id}:`, bgErr.message);
-      }
+    setImmediate(() => {
+      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, lessonIds, tenantCode: req.tenantCode })
+        .catch((bgErr) => console.warn(`[VideoProject] Background generation failed for ${course.id}:`, bgErr.message));
     });
   } catch (err) {
     console.error('[VideoProject] Error queuing video project:', err.message);
@@ -272,9 +204,10 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
 // 3. GET /api/v1/videos/:videoId/stream — serve MP4 with HTTP 206 Range support & JWT (?token= or Bearer)
 router.get('/videos/:videoId/stream', authenticateToken, async (req, res) => {
   try {
-    const { courseId, languageCode } = parseVideoId(req.params.videoId);
-    const videosDir = videoGenerationService.getCourseVideosDir(courseId);
-    const langDir = path.join(videosDir, languageCode);
+    const { courseId, languageCode, lessonId } = parseVideoId(req.params.videoId);
+    const langDir = lessonId
+      ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
+      : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
     const mp4Path = path.join(langDir, 'lesson.mp4');
 
     if (!fs.existsSync(mp4Path)) {
@@ -318,8 +251,10 @@ router.get('/videos/:videoId/stream', authenticateToken, async (req, res) => {
 // 4. GET /api/v1/videos/:videoId/subtitles — serve WebVTT (converted from .srt if needed)
 router.get('/videos/:videoId/subtitles', authenticateToken, async (req, res) => {
   try {
-    const { courseId, languageCode } = parseVideoId(req.params.videoId);
-    const langDir = path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
+    const { courseId, languageCode, lessonId } = parseVideoId(req.params.videoId);
+    const langDir = lessonId
+      ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
+      : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
     const vttPath = path.join(langDir, `${languageCode}.vtt`);
     const srtPath = path.join(langDir, `${languageCode}.srt`);
 
@@ -349,33 +284,20 @@ router.get('/videos/:videoId/subtitles', authenticateToken, async (req, res) => 
 router.post('/videos/:videoId/retry', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
   try {
     const targetPrisma = req.prisma || prisma;
-    const { courseId, languageCode } = parseVideoId(req.params.videoId);
+    const { courseId, languageCode, lessonId } = parseVideoId(req.params.videoId);
     const course = await targetPrisma.course.findUnique({
       where: { id: courseId },
-      select: { id: true, title: true, fileName: true, fileText: true, curriculum: true },
+      select: { id: true },
     });
     if (!course) {
       return res.status(404).json({ error: 'Course not found.' });
     }
-
-    const curr = parseCurriculum(course.curriculum);
-    const vg = curr.videoGeneration || {};
-    const avatarProfile = req.body?.avatarProfile || vg.avatarProfile || 'female_teacher_01';
-    const layout = req.body?.layout || vg.requestedLayout || vg.layout || 'avatar_with_slides';
-    const languages = req.body?.languages || (languageCode ? [languageCode] : ['en']);
-
-    const persistedPath = path.join(
-      process.cwd(),
-      'uploads',
-      'courses',
-      String(course.id),
-      path.basename(course.fileName || '')
-    );
-    const ext = path.extname(persistedPath).toLowerCase();
-    const hasDocFile = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'].includes(ext) && fs.existsSync(persistedPath);
+    const languages = Array.isArray(req.body?.languages) && req.body.languages.length
+      ? req.body.languages
+      : [languageCode || 'en'];
 
     res.status(202).json({
-      message: `Retry queued for ${languageCode}.`,
+      message: `Retry queued for ${languageCode}${lessonId ? ` (lesson ${lessonId})` : ''}.`,
       courseId: course.id,
       videoId: req.params.videoId,
       languageCode,
@@ -383,19 +305,13 @@ router.post('/videos/:videoId/retry', authenticateToken, requireRole(['ADMIN']),
     });
 
     setImmediate(() => {
-      videoGenerationService.generateAndSyncCourseVideos({
+      generateLessonVideosForCourse({
         targetPrisma,
         courseId: course.id,
-        title: course.title,
-        text: course.fileText || '',
-        filePath: hasDocFile ? persistedPath : null,
-        fileName: course.fileName,
         languages,
-        avatarProfile,
-        layout,
-      }).catch((err) => {
-        console.warn(`[Videos] Retry failed for ${req.params.videoId}:`, err.message);
-      });
+        lessonIds: lessonId ? [lessonId] : null,
+        tenantCode: req.tenantCode,
+      }).catch((err) => console.warn(`[Videos] Retry failed for ${req.params.videoId}:`, err.message));
     });
   } catch (err) {
     console.error('[Videos] Retry error:', err.message);

@@ -7,6 +7,7 @@ import { cleanUnsupportedWords, cleanForSpeech as cleanSpeechUtil, stripSlidePla
 import { buildTeacherLectureSentences } from '../utils/teacherNarrator'
 import { getStudentUser } from '../utils/authSession'
 import LipSyncAvatar from '../components/avatar/LipSyncAvatar'
+import LiveClassStage, { VideoCheckOverlay } from '../components/player/LiveClassStage'
 
 const CourseBookIcon = ({ className = "h-5 w-5" }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -60,6 +61,29 @@ const normalizeLanguageCode = (pref) => {
 
 // In-memory instant client cache for lesson explanations (Key: `${courseId}_${lessonId}_${langCode}`)
 const lessonExplanationClientCache = new Map();
+// Lesson beats (live animated class) per lesson+language, kept next to the explanation cache.
+const lessonBeatsClientCache = new Map();
+
+const normalizeForCompare = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * Live class: turn lesson beats into the spoken sentence list plus, for each sentence, which
+ * beat it belongs to, its position in the beat, and whether it is the beat's check question.
+ */
+function buildBeatLecture(beats) {
+  const items = [];
+  (beats || []).forEach((beat, beatIdx) => {
+    const narration = String(beat?.spoken_narration || '').trim();
+    const question = String(beat?.check_question || '').trim();
+    const parts = narration.split(/[\r\n]+|(?<=[.!?।。！？])\s+/).map(t => t.trim()).filter(t => t.length > 2);
+    if (question && parts.length && normalizeForCompare(parts[parts.length - 1]) === normalizeForCompare(question)) {
+      parts.pop();
+    }
+    parts.forEach((text, pos) => items.push({ text, beatIdx, pos, count: parts.length, isCheck: false }));
+    if (question) items.push({ text: question, beatIdx, pos: parts.length, count: parts.length, isCheck: true });
+  });
+  return items;
+}
 // Audio/Utterance cache pool for pre-warmed concepts (Key: `${courseId}_${lessonId}_${conceptIndex}`)
 const ttsUtterancePool = new Map();
 
@@ -561,6 +585,14 @@ const CoursePlayer = ({
 
   // Teaching slide states
   const [currentSentenceIdx, setCurrentSentenceIdx] = useState(0)
+
+  // Live animated class: beats of the current lesson, and the check question ARIA is waiting on
+  const [lectureBeats, setLectureBeats] = useState(null)
+  const [checkPending, setCheckPending] = useState(null)
+  const checkPendingRef = useRef(null)
+  const lectureBeatsRef = useRef(null)
+  const sentenceMetaRef = useRef([])
+  const liveClassActiveRef = useRef(false)
 
   // Universal Document Viewer States (PowerPoint / PDF Slides)
   const [currentPageNum, setCurrentPageNum] = useState(1)
@@ -1078,6 +1110,179 @@ const CoursePlayer = ({
     te: "పాఠాన్ని కొనసాగిస్తున్నాను."
   }
 
+  // Said when an answer to a check question cannot be checked (AI unreachable).
+  const CHECK_ANSWER_FALLBACK = {
+    en: "Thank you for your answer. Let's keep going.",
+    hi: "आपके उत्तर के लिए धन्यवाद। आइए आगे बढ़ते हैं।",
+    te: "మీ సమాధానానికి ధన్యవాదాలు. ముందుకు వెళ్దాం.",
+    ta: "உங்கள் பதிலுக்கு நன்றி. தொடர்ந்து செல்வோம்.",
+    bn: "আপনার উত্তরের জন্য ধন্যবাদ। চলুন এগিয়ে যাই।",
+    zh: "谢谢你的回答。我们继续。",
+    ms: "Terima kasih atas jawapan anda. Mari kita teruskan."
+  }
+
+  const clearCheckPending = () => {
+    checkPendingRef.current = null
+    setCheckPending(null)
+  }
+
+  // Live class: ARIA has just asked a beat's check question. Pause the lecture right after it
+  // and listen for the answer without the wake word.
+  const enterCheckQuestionWait = (idx) => {
+    if (!isMountedRef.current) return
+    const meta = sentenceMetaRef.current[idx]
+    const beat = lectureBeatsRef.current?.[meta?.beatIdx]
+    const pending = {
+      question: (sentencesRef.current || [])[idx] || beat?.check_question || '',
+      beatIdx: meta?.beatIdx ?? 0,
+      narration: beat?.spoken_narration || '',
+      answer: '',
+      evaluating: false,
+      feedback: '',
+      correct: null,
+    }
+    wasLecturePlayingRef.current = true
+    savedLecturePositionRef.current = idx + 1
+    currentSentenceIdxRef.current = idx
+    playingRef.current = false
+    setPlaying(false)
+    voiceManagerRef.current?.setLecturePlaying(false)
+    checkPendingRef.current = pending
+    setCheckPending(pending)
+    setInteractionPhase('LISTENING')
+    const vm = voiceManagerRef.current
+    if (vm) {
+      vm.ttsMutedUntil = 0
+      vm.setState(TutorState.FOLLOW_UP_LISTENING)
+      vm.resetFollowUpTimeout()
+      try { vm.restartSpeechRecognition?.(true) } catch (_) {}
+    }
+    setVoiceStatusText(`🙋 ${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
+  }
+
+  // Lesson video: the video reached the end of a beat (its narration ends with the check question).
+  // Pause it and wait for the answer; resumeLectureFromExactPosition() plays the video again.
+  const askedVideoChecksRef = useRef(new Set())
+  const autoPlayNextVideoRef = useRef(false)
+  const enterVideoCheckWait = (sceneIdx) => {
+    if (!isMountedRef.current || checkPendingRef.current) return
+    const scene = videoScenesRef.current[sceneIdx]
+    if (!scene) return
+    const lesson = activeLessonRef.current
+    const langBeats = lesson?.lectureBeats?.[selectedLanguageCode]
+    const enBeats = lesson?.lectureBeats?.en
+    const question = scene.checkQuestion
+      || langBeats?.[scene.beatIndex]?.check_question
+      || enBeats?.[scene.beatIndex]?.check_question
+      || ''
+    if (!question) return
+    try { videoPlayerRef.current?.pause() } catch (_) {}
+    wasVideoPlayingRef.current = true
+    wasLecturePlayingRef.current = false
+    const pending = {
+      question,
+      beatIdx: scene.beatIndex ?? sceneIdx,
+      narration: (langBeats || enBeats)?.[scene.beatIndex]?.spoken_narration || '',
+      answer: '',
+      evaluating: false,
+      feedback: '',
+      correct: null,
+      source: 'video',
+    }
+    checkPendingRef.current = pending
+    setCheckPending(pending)
+    setInteractionPhase('LISTENING')
+    const vm = voiceManagerRef.current
+    if (vm) {
+      vm.ttsMutedUntil = 0
+      vm.setState(TutorState.FOLLOW_UP_LISTENING)
+      vm.resetFollowUpTimeout()
+      try { vm.restartSpeechRecognition?.(true) } catch (_) {}
+    }
+    setVoiceStatusText(`🙋 ${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
+  }
+
+  const handleVideoTimeForChecks = (currentTime) => {
+    const scenes = videoScenesRef.current
+    if (!scenes.length || checkPendingRef.current) return
+    for (let i = 0; i < scenes.length; i++) {
+      const end = Number(scenes[i].end)
+      if (!Number.isFinite(end)) continue
+      const key = `${activeLanguageVideo?.id || ''}#${i}`
+      // Fire just before the scene ends; not when the student jumped far past it.
+      if (currentTime >= end - 0.35 && currentTime < end + 1.5 && !askedVideoChecksRef.current.has(key)) {
+        askedVideoChecksRef.current.add(key)
+        enterVideoCheckWait(i)
+        return
+      }
+    }
+  }
+
+  const skipCheckQuestion = () => {
+    if (!checkPendingRef.current) return
+    clearCheckPending()
+    isAnsweringRef.current = false
+    setInteractionPhase('TEACHING')
+    resumeLectureFromExactPosition()
+  }
+
+  // The student answered the check question: ARIA checks it against the beat, gives short
+  // spoken feedback, then continues with the next beat.
+  const answerCheckQuestion = async (answerText) => {
+    const pending = checkPendingRef.current
+    const answer = String(answerText || '').trim()
+    if (!pending || !answer || pending.answer || isAnsweringRef.current) return
+    isAnsweringRef.current = true
+    const answered = { ...pending, answer, evaluating: true }
+    checkPendingRef.current = answered
+    setCheckPending(answered)
+    setChatMessages(prev => [...prev, { sender: 'user', text: answer }])
+    setInteractionPhase('THINKING')
+    voiceManagerRef.current?.clearFollowUpTimeout?.()
+    voiceManagerRef.current?.setState(TutorState.PROCESSING)
+    setVoiceStatusText(`⚡ ${aiTutorName} is checking your answer...`)
+
+    let feedback = ''
+    let correct = null
+    try {
+      const res = await api.checkLessonAnswer(course?.id, activeLessonRef.current?.id, {
+        question: pending.question,
+        answer,
+        beatIndex: pending.beatIdx,
+        beatNarration: pending.narration,
+        language: selectedLanguageCode,
+        aiName: aiTutorName,
+      })
+      feedback = String(res?.feedback || '').trim()
+      correct = res?.correct || null
+    } catch (err) {
+      console.warn('[LiveClass] Answer check notice:', err?.message)
+    }
+    if (!isMountedRef.current || checkPendingRef.current !== answered) {
+      isAnsweringRef.current = false
+      return
+    }
+    if (!feedback) feedback = CHECK_ANSWER_FALLBACK[selectedLanguageCode] || CHECK_ANSWER_FALLBACK.en
+
+    const reviewed = { ...answered, evaluating: false, feedback, correct }
+    checkPendingRef.current = reviewed
+    setCheckPending(reviewed)
+    setChatMessages(prev => [...prev, { sender: 'aria', text: feedback }])
+    setInteractionPhase('ANSWERING')
+    voiceManagerRef.current?.setState(TutorState.ARIA_SPEAKING)
+    speakAriaAnswer(feedback, () => {
+      isAnsweringRef.current = false
+      if (checkPendingRef.current !== reviewed) return
+      // Leave the feedback on the board for a moment, then carry on with the next beat.
+      setTimeout(() => {
+        if (!isMountedRef.current || checkPendingRef.current !== reviewed) return
+        clearCheckPending()
+        setInteractionPhase('TEACHING')
+        resumeLectureFromExactPosition()
+      }, 1200)
+    })
+  }
+
   // Pre-load multilingual wake acknowledgement audio so ARIA responds in 50ms upon saying "Hey ARIA"
   const wakeAckAudioRef = useRef(null);
 
@@ -1554,6 +1759,19 @@ const CoursePlayer = ({
       return
     }
 
+    if (checkPendingRef.current) {
+      if (checkPendingRef.current.answer) return
+      if (voiceManagerRef.current?.isTranscriptSelfEcho?.(rawSpeech)) return
+      const spokenAnswer = (extractQuestionFromWakeWord(rawSpeech, aiWakeWord, aiTutorName) || rawSpeech).trim()
+      if (spokenAnswer.length < 1) return
+      if (/^(skip|next|continue|resume|carry on|go on)[.!]?$/i.test(spokenAnswer)) {
+        skipCheckQuestion()
+      } else {
+        answerCheckQuestion(spokenAnswer)
+      }
+      return
+    }
+
     if (isLectureEcho(rawSpeech)) {
       return
     }
@@ -1935,6 +2153,14 @@ const CoursePlayer = ({
       },
       onReturnToSleep: () => {
         if (!isMountedRef.current) return;
+        if (checkPendingRef.current) {
+          // Still waiting on a check question: stay paused. The student can say the wake word
+          // with their answer, type it, or press Skip.
+          if (!checkPendingRef.current.answer) {
+            setVoiceStatusText(`🙋 Say "${aiWakeWord}" and your answer, type it in the chat, or press Skip`)
+          }
+          return;
+        }
         if (wasLecturePlayingRef.current) {
           const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en
           setVoiceStatusText(`▶️ ${resumePhrase}`)
@@ -2078,7 +2304,13 @@ const CoursePlayer = ({
       const memoryCached = lessonExplanationClientCache.get(cacheKey);
 
       // 2. Check if already present on activeLesson from course payload (ONLY if AI-taught, never raw slide bullets)
-      const propCached = activeLesson.isAiTaught === true
+      // Beats stored with the lesson for this language (live animated class). A lesson saved
+      // before beats existed has no lectureStyles entry: fetch it so the server upgrades it once.
+      const storedBeats = Array.isArray(activeLesson.lectureBeats?.[langCode]) && activeLesson.lectureBeats[langCode].length > 0
+        ? activeLesson.lectureBeats[langCode]
+        : null;
+      const storedStyleKnown = Boolean(activeLesson.lectureStyles?.[langCode]);
+      const propCached = activeLesson.isAiTaught === true && storedStyleKnown
         ? (activeLesson.explanations?.[langCode] || (langCode === 'en' ? activeLesson.explanation : null))
         : null;
 
@@ -2104,6 +2336,7 @@ const CoursePlayer = ({
       };
 
       if (immediateScript) {
+        setLectureBeats(memoryCached ? (lessonBeatsClientCache.get(cacheKey) || null) : storedBeats);
         setExplanation(immediateScript);
         applyLogicalPosition(immediateScript);
         setLessonVisuals(activeLesson.visuals || []);
@@ -2118,6 +2351,7 @@ const CoursePlayer = ({
       if (!isLangSwitch) {
         setPipelineState('PREPARING');
         setExplanation('');
+        setLectureBeats(null);
       }
       setLessonVisuals(activeLesson.visuals || []);
 
@@ -2140,7 +2374,10 @@ const CoursePlayer = ({
               setExplanationError(true);
             } else if (script) {
               setExplanationError(false);
+              const beats = Array.isArray(res.beats) && res.beats.length > 0 ? res.beats : null;
               lessonExplanationClientCache.set(cacheKey, script);
+              lessonBeatsClientCache.set(cacheKey, beats);
+              setLectureBeats(beats);
               setExplanation(script);
               applyLogicalPosition(script);
             }
@@ -2181,6 +2418,7 @@ const CoursePlayer = ({
                 : (activeLesson?.explanations?.[requestLang] || ''))
               : '';
             if (fallbackText && fallbackText.length > 20 && (requestLang === 'en' || textMatchesLanguage(fallbackText, requestLang))) {
+              setLectureBeats(null);
               setExplanation(fallbackText);
               setPipelineState('READY');
             }
@@ -2213,16 +2451,45 @@ const CoursePlayer = ({
     return stripSlidePlaceholders(cleanUnsupportedWords(text))
   }
 
-  const sentences = useMemo(() => {
-    if (!explanation) return []
+  // Spoken sentences of the lecture. With lesson beats (live class) each sentence also carries
+  // its beat, its position in the beat, and whether it is the beat's check question.
+  const lectureScript = useMemo(() => {
+    if (!explanation) return { sentences: [], meta: [] }
+    if (Array.isArray(lectureBeats) && lectureBeats.length > 0) {
+      const items = buildBeatLecture(lectureBeats)
+        .map(item => ({ ...item, text: cleanForSpeech(stripSlidePlaceholders(cleanUnsupportedWords(item.text))) }))
+        .filter(item => item.text && item.text.length > 5 && (item.isCheck || !isNoiseOrHallucination(item.text)))
+      if (items.length > 0) {
+        return { sentences: items.map(item => item.text), meta: items }
+      }
+    }
     const cleanExp = stripSlidePlaceholders(cleanUnsupportedWords(explanation))
     const teacherSentences = buildTeacherLectureSentences(cleanExp, activeLesson?.title || '', course?.title || '', selectedLanguageCode)
     const lines = teacherSentences
       .map(s => cleanForSpeech(s))
       .filter(s => s && s.length > 5 && !isNoiseOrHallucination(s))
 
-    return lines
-  }, [explanation, activeLesson?.title, course?.title, selectedLanguageCode])
+    return { sentences: lines, meta: [] }
+  }, [explanation, lectureBeats, activeLesson?.title, course?.title, selectedLanguageCode])
+  const sentences = lectureScript.sentences
+  const liveClassActive = lectureScript.meta.length > 0
+  sentenceMetaRef.current = lectureScript.meta
+  lectureBeatsRef.current = liveClassActive ? lectureBeats : null
+  liveClassActiveRef.current = liveClassActive
+
+  // A check question belongs to one lesson in one language: drop it when either changes.
+  useEffect(() => {
+    if (checkPendingRef.current) {
+      wasLecturePlayingRef.current = false
+      isAnsweringRef.current = false
+    }
+    clearCheckPending()
+  }, [activeLessonId, selectedLanguageCode])
+
+  // Where the live class board is: the beat of the current sentence (or of the open question).
+  const liveMetaIdx = Math.max(0, Math.min(currentSentenceIdx, lectureScript.meta.length - 1))
+  const liveMeta = lectureScript.meta[liveMetaIdx] || null
+  const liveBeatIdx = checkPending ? checkPending.beatIdx : (liveMeta?.beatIdx ?? 0)
 
   // Fetch published VideoOutput records from GET /api/v1/courses/:courseId/videos
   useEffect(() => {
@@ -2250,7 +2517,9 @@ const CoursePlayer = ({
         (v.lessonId != null && lessonIdStr && String(v.lessonId) === lessonIdStr) ||
         (v.lessonNumber != null && lessonIdx && Number(v.lessonNumber) === lessonIdx)
       );
-      const pool = lessonMatches.length > 0 ? lessonMatches : publishedVideos;
+      // Only this lesson's videos, or a whole-course video; never another lesson's video.
+      const pool = lessonMatches.length > 0 ? lessonMatches : publishedVideos.filter(v => v.lessonId == null && v.lessonNumber == null);
+      if (pool.length === 0) return null;
       const exact = pool.find(v => v.languageCode === selectedLanguageCode);
       if (exact) return { ...exact, language: exact.languageCode };
       const enFallback = pool.find(v => v.languageCode === 'en');
@@ -2265,10 +2534,17 @@ const CoursePlayer = ({
     return null;
   }, [publishedVideos, activeLesson?.id, course?.lessons, courseVideosMap, selectedLanguageCode]);
   const hasAnyCourseVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
+  // A video made for this lesson is played; otherwise the live animated class teaches the lesson
+  // (a whole-course video is only used when the lesson has no beats).
+  const lessonVideoReady = Boolean(activeLanguageVideo?.lessonId != null && String(activeLanguageVideo.lessonId) === String(activeLesson?.id));
+  const videoModeActive = hasAnyCourseVideo && (lessonVideoReady || !liveClassActive);
+  const videoScenes = lessonVideoReady && Array.isArray(activeLanguageVideo?.scenes) ? activeLanguageVideo.scenes : [];
+  const videoScenesRef = useRef([])
+  videoScenesRef.current = videoScenes
 
   // Autonomous AI Tutor: Automatically activate teaching ONLY when using slide narration (never when AI Video is active)
   useEffect(() => {
-    const usingAiVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
+    const usingAiVideo = videoModeActive;
     if (usingAiVideo) {
       if (playing) {
         playingRef.current = false;
@@ -2281,7 +2557,7 @@ const CoursePlayer = ({
       playingRef.current = true;
       setPlaying(true);
     }
-  }, [loadingExplanation, explanation, sentences.length, playing, activeLanguageVideo?.videoUrl, activeLanguageVideo?.mp4Url])
+  }, [loadingExplanation, explanation, sentences.length, playing, videoModeActive])
 
   // Pre-buffer first 3 sentences of the active slide into memory so playback starts instantaneously
   useEffect(() => {
@@ -2481,6 +2757,9 @@ const CoursePlayer = ({
   const handleNavigatePage = (targetPageNum) => {
     if (targetPageNum < 1 || targetPageNum > totalPages) return;
     setCurrentPageNum(targetPageNum);
+    // Explaining a single page replaces the live class beats for now.
+    clearCheckPending();
+    setLectureBeats(null);
 
     const matchingLesson = course?.lessons?.find(l => {
       const s = Array.isArray(l.sourceSlides) ? l.sourceSlides : [l.id];
@@ -2690,6 +2969,10 @@ const CoursePlayer = ({
   const utteranceRef = useRef(null);
 
   const handleTogglePlay = () => {
+    if (!playing && checkPendingRef.current) {
+      skipCheckQuestion();
+      return;
+    }
     if (!playing) {
       isManuallyPausedRef.current = false;
       autoplayAttemptedRef.current = true;
@@ -2771,7 +3054,7 @@ const CoursePlayer = ({
 
   // Speech TTS handler with clean speech text and natural Google Voice human cadence
   useEffect(() => {
-    const usingAiVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
+    const usingAiVideo = videoModeActive;
     if (usingAiVideo) return;
     if (playing && !muted && !loadingExplanation && sentences.length > 0) {
       let isCancelled = false;
@@ -2872,6 +3155,12 @@ const CoursePlayer = ({
             setIsAriaSpeaking(false);
             isAriaSpeakingRef.current = false;
             setActiveSpokenWord('');
+
+            // Live class: after asking a beat's check question, wait for the student's answer.
+            if (liveClassActiveRef.current && sentenceMetaRef.current[idx]?.isCheck) {
+              enterCheckQuestionWait(idx);
+              return;
+            }
 
             const nextIdx = idx + 1;
             currentSentenceIdxRef.current = nextIdx;
@@ -3206,7 +3495,7 @@ const CoursePlayer = ({
       }
       setActiveSpokenWord('');
     }
-  }, [playing, muted, sentences, loadingExplanation, activeLesson?.id, selectedLanguageCode, preferredVoiceLangCode, aiVoiceConfig]);
+  }, [playing, muted, sentences, loadingExplanation, activeLesson?.id, selectedLanguageCode, preferredVoiceLangCode, aiVoiceConfig, videoModeActive]);
 
   useEffect(() => {
     activeLessonRef.current = activeLesson
@@ -3276,6 +3565,11 @@ const CoursePlayer = ({
 
     const userMsg = chatInput.trim()
     setChatInput('')
+
+    if (checkPendingRef.current && !checkPendingRef.current.answer) {
+      answerCheckQuestion(userMsg)
+      return
+    }
 
     // If lecture is playing, immediately stop lecture synchronously
     const wasPlaying = Boolean(playingRef.current || playing);
@@ -3520,7 +3814,7 @@ const CoursePlayer = ({
 
         {/* Multilingual Teaching Language Switcher */}
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {!hasAnyCourseVideo && (videoGenState?.status === 'QUEUED' || videoGenState?.status === 'PROCESSING' || videoGenState?.status === 'GENERATING_SCRIPT' || videoGenState?.status === 'TRANSLATING' || videoGenState?.status === 'GENERATING_AUDIO' || videoGenState?.status === 'RENDERING') && (
+          {!hasAnyCourseVideo && !liveClassActive && (videoGenState?.status === 'QUEUED' || videoGenState?.status === 'PROCESSING' || videoGenState?.status === 'GENERATING_SCRIPT' || videoGenState?.status === 'TRANSLATING' || videoGenState?.status === 'GENERATING_AUDIO' || videoGenState?.status === 'RENDERING') && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-semibold text-orange-600">
               <span className="h-1.5 w-1.5 rounded-full bg-orange-500 animate-pulse" />
               Generating AI Video ({videoGenState?.progress || 0}%)
@@ -3786,7 +4080,23 @@ const CoursePlayer = ({
                     )}
 
                     {/* Single Unified Player: AI Video when generated, otherwise Slide/Document Viewer */}
-                    {hasAnyCourseVideo && (activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url) ? (
+                    {liveClassActive ? (
+                      <LiveClassStage
+                        beats={lectureBeats || []}
+                        beatIdx={liveBeatIdx}
+                        posInBeat={checkPending ? (liveMeta?.count ?? 0) : (liveMeta?.pos ?? 0)}
+                        beatSentenceCount={liveMeta?.count ?? 1}
+                        isCheckSentence={Boolean(liveMeta?.isCheck && playing)}
+                        checkState={checkPending}
+                        playing={playing}
+                        tutorName={aiTutorName}
+                        courseTitle={cleanUnsupportedWords(course?.title || '')}
+                        lessonTitle={cleanUnsupportedWords(activeLesson?.title || '')}
+                        sourceSlide={currentDocPage?.image ? { image: currentDocPage.image, label: `${currentDocPage?.title || 'Slide'} • ${currentPageNum}` } : null}
+                        onOpenSourceSlide={() => setEnlargedVisual({ dataUrl: currentDocPage?.image, name: currentDocPage?.title })}
+                        onSkipCheck={skipCheckQuestion}
+                      />
+                    ) : videoModeActive ? (
                       <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
                         <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-[#0b1329] shadow-lg relative flex flex-col items-center justify-center">
                           <video
@@ -3797,14 +4107,30 @@ const CoursePlayer = ({
                             preload="auto"
                             controls
                             playsInline
+                            autoPlay={autoPlayNextVideoRef.current}
                             onLoadedMetadata={() => {
                               if (videoPlayerRef.current) {
                                 videoPlayerRef.current.playbackRate = videoPlaybackRate;
                               }
                             }}
-                            onPlay={() => voiceManagerRef.current?.setLecturePlaying?.(true)}
+                            onPlay={() => {
+                              autoPlayNextVideoRef.current = false;
+                              // Pressing play while a question is open means "skip it".
+                              if (checkPendingRef.current && !checkPendingRef.current.answer) {
+                                clearCheckPending();
+                                wasVideoPlayingRef.current = false;
+                              }
+                              voiceManagerRef.current?.setLecturePlaying?.(true);
+                            }}
+                            onSeeked={(e) => {
+                              const t = e.currentTarget.currentTime || 0;
+                              (videoScenesRef.current || []).forEach((sc, i) => {
+                                if (Number(sc.end) > t + 0.5) askedVideoChecksRef.current.delete(`${activeLanguageVideo?.id || ''}#${i}`);
+                              });
+                            }}
                             onPause={() => voiceManagerRef.current?.setLecturePlaying?.(false)}
                             onTimeUpdate={(e) => {
+                              handleVideoTimeForChecks(e.currentTarget.currentTime || 0);
                               const t = Math.floor(e.currentTarget.currentTime || 0);
                               setElapsedSeconds(t);
                               elapsedSecondsRef.current = t;
@@ -3820,6 +4146,20 @@ const CoursePlayer = ({
                                 );
                                 api.saveProgress(course.id, activeLesson.id, true, 100).catch(() => {});
                               }
+                              if (!lessonVideoReady) return;
+                              const currentIdx = course.lessons.findIndex(l => l.id === activeLesson?.id);
+                              const nextLesson = course.lessons[currentIdx + 1];
+                              const currentModule = activeLesson?.moduleTitle || activeLesson?.chapterTitle || '';
+                              const nextModule = nextLesson?.moduleTitle || nextLesson?.chapterTitle || '';
+                              if (!nextLesson || currentModule !== nextModule) {
+                                setVoiceStatusText('🎉 Chapter complete! Preparing your assessment, please wait...');
+                                setLoadingQuiz(true);
+                                setTimeout(() => handleTakeChapterAssessmentRef.current?.(), 600);
+                              } else {
+                                setVoiceStatusText(`✅ Lesson completed! Advancing to: ${nextLesson.title}...`);
+                                autoPlayNextVideoRef.current = true;
+                                setTimeout(() => setActiveLessonId(nextLesson.id), 800);
+                              }
                             }}
                             className="w-full h-full max-h-full object-contain bg-[#0b1329]"
                           >
@@ -3833,6 +4173,9 @@ const CoursePlayer = ({
                               />
                             )}
                           </video>
+                          {checkPending?.source === 'video' && (
+                            <VideoCheckOverlay checkState={checkPending} tutorName={aiTutorName} onSkip={skipCheckQuestion} />
+                          )}
                         </div>
                         <div className="shrink-0 mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-300 px-1 flex-wrap">
                           <span>
@@ -4022,19 +4365,19 @@ const CoursePlayer = ({
               </div>
 
               {/* Subtitle Caption Overlay (only when using slide narration fallback) */}
-              {!(hasAnyCourseVideo && (activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url)) && showCC && (
+              {!videoModeActive && showCC && (
                 <div className="shrink-0 bg-[#040814]/90 backdrop-blur-md rounded-lg py-1.5 sm:py-2 px-3 sm:px-4 border border-white/10 mt-1.5 sm:mt-2 text-center">
                   <p className="text-xs sm:text-sm text-white font-medium leading-relaxed italic truncate">
                     {loadingExplanation && !explanation
                       ? `${aiTutorName}: "${cleanForBoard(activeLesson?.title || 'Loading lesson...')}"`
-                      : (playing ? `${aiTutorName}: "${cleanForBoard(sentences[currentSentenceIdx]) || `Focusing on ${cleanForBoard(activeLesson?.title || 'the current topic')}`}"` : 'Lecture paused.')}
+                      : (playing ? `${aiTutorName}: "${cleanForBoard(sentences[currentSentenceIdx]) || `Focusing on ${cleanForBoard(activeLesson?.title || 'the current topic')}`}"` : (checkPending ? `${aiTutorName}: "${checkPending.question}"` : 'Lecture paused.'))}
                   </p>
                 </div>
               )}
             </div>
 
             {/* SLEEK DARK BLUE VIDEO PLAYER CONTROL BAR (only when using slide narration fallback) */}
-            {!(hasAnyCourseVideo && (activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url)) && (
+            {!videoModeActive && (
             <div className="shrink-0 bg-[#081a38] text-white px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 border-t border-white/10 select-none">
               {/* Left Controls: Play/Pause, Volume/Mute, Timestamp */}
               <div className="flex items-center gap-2 sm:gap-3 shrink-0">
