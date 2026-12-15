@@ -160,7 +160,8 @@ router.get('/courses/:courseId/videos', authenticateToken, async (req, res) => {
     return res.json({
       courseId: course.id,
       videos: merged,
-      videoGeneration,
+      // running=false with an in-progress status means the run was interrupted (backend restart).
+      videoGeneration: videoGenerationService.describeVideoGeneration(course.id, videoGeneration),
     });
   } catch (err) {
     console.error('[Videos] Failed to fetch course videos:', err.message);
@@ -174,11 +175,14 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
     const targetPrisma = req.prisma || prisma;
     const course = await targetPrisma.course.findUnique({
       where: { id: req.params.courseId },
-      select: { id: true },
+      select: { id: true, curriculum: true },
     });
     if (!course) {
       return res.status(404).json({ error: 'Course not found.' });
     }
+    const prevStatus = String(parseCurriculum(course.curriculum)?.videoGeneration?.status || '').toUpperCase();
+    // After a finished run, Generate means "regenerate everything"; otherwise continue where it stopped.
+    const resume = prevStatus !== 'COMPLETED';
     const requested = Array.isArray(req.body?.languages) ? req.body.languages.map((l) => String(l).toLowerCase()) : [];
     const languages = requested.length ? requested : aiConfig.video.languages;
     const lessonIds = Array.isArray(req.body?.lessonIds) ? req.body.lessonIds : null;
@@ -192,7 +196,7 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
     });
 
     setImmediate(() => {
-      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, lessonIds, tenantCode: req.tenantCode })
+      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, lessonIds, tenantCode: req.tenantCode, resume })
         .catch((bgErr) => console.warn(`[VideoProject] Background generation failed for ${course.id}:`, bgErr.message));
     });
   } catch (err) {
@@ -258,19 +262,20 @@ router.get('/videos/:videoId/subtitles', authenticateToken, async (req, res) => 
     const vttPath = path.join(langDir, `${languageCode}.vtt`);
     const srtPath = path.join(langDir, `${languageCode}.srt`);
 
-    if (fs.existsSync(vttPath)) {
-      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
-      res.setHeader('Cache-Control', 'private, max-age=3600');
-      return fs.createReadStream(vttPath).pipe(res);
-    }
-
+    // Built from the SRT on every request (cheap), so caption splitting applies to existing videos too.
     if (fs.existsSync(srtPath)) {
       const srtRaw = fs.readFileSync(srtPath, 'utf-8');
       const vttContent = videoGenerationService.srtToVtt(srtRaw);
       try { fs.writeFileSync(vttPath, vttContent, 'utf-8'); } catch (_) {}
       res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
-      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('Cache-Control', 'private, no-cache');
       return res.send(vttContent);
+    }
+
+    if (fs.existsSync(vttPath)) {
+      res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return fs.createReadStream(vttPath).pipe(res);
     }
 
     return res.status(404).json({ error: 'Subtitle file not found.' });

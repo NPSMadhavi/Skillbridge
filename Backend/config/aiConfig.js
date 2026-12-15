@@ -74,6 +74,8 @@ function buildConfig() {
       minBeats: Math.max(1, int('LECTURE_MIN_BEATS', 3)),
       maxBeats: Math.max(1, int('LECTURE_MAX_BEATS', 5)),
       sourceChars: int('LECTURE_SOURCE_CHARS', 6000),
+      // Language the lecture beats are written in (other languages are translations of it).
+      baseLanguage: str('LECTURE_BASE_LANGUAGE', 'en').toLowerCase(),
     },
 
     // Course videos (rendered by the gateway's video-generation engines)
@@ -84,11 +86,41 @@ function buildConfig() {
       // slides + ARIA's voice + subtitles. The avatar engine is not installed on the server.
       layout: str('VIDEO_LAYOUT', 'slides_with_audio'),
       jobTimeoutMs: int('VIDEO_JOB_TIMEOUT_MS', 45 * 60 * 1000),
+      // A job whose status has not changed for this long is treated as lost (e.g. engine restarted).
+      jobStallMs: int('VIDEO_JOB_STALL_MS', 20 * 60 * 1000),
+      // Longest a job may wait in the engine's queue (behind other courses) before it starts.
+      // Queue time counts towards neither the stall nor the run timeout above.
+      queueTimeoutMs: int('VIDEO_QUEUE_TIMEOUT_MS', 3 * 60 * 60 * 1000),
       // SkillBridge's own extracted text (with image descriptions) is sent to the video engine.
       // The original file is attached only when that text is shorter than this, or always if
       // VIDEO_SEND_SOURCE_FILE=true.
       minTextChars: int('VIDEO_MIN_TEXT_CHARS', 300),
       sendSourceFile: bool('VIDEO_SEND_SOURCE_FILE', false),
+      // Most characters of narration text sent with a job.
+      maxTextChars: int('VIDEO_MAX_TEXT_CHARS', 120000),
+      resolution: str('VIDEO_RESOLUTION', '1920x1080'),
+      fps: int('VIDEO_FPS', 25),
+      voiceGender: str('VIDEO_VOICE_GENDER', 'female').toLowerCase() === 'male' ? 'male' : 'female',
+      // How often a running job's status is read, and the HTTP timeouts of the engine calls.
+      pollIntervalMs: Math.max(1000, int('VIDEO_POLL_INTERVAL_MS', 5000)),
+      requestTimeoutMs: int('VIDEO_REQUEST_TIMEOUT_MS', 15000),
+      submitTimeoutMs: int('VIDEO_SUBMIT_TIMEOUT_MS', 60000),
+      downloadTimeoutMs: int('VIDEO_DOWNLOAD_TIMEOUT_MS', 180000),
+      // Engine unreachable (restart, gateway reconnect): retries before a lesson is marked failed.
+      retryAttempts: Math.max(1, int('VIDEO_RETRY_ATTEMPTS', 5)),
+      retryDelayMs: int('VIDEO_RETRY_DELAY_MS', 15000),
+      // Interrupted runs are resumed this long after the backend starts (lets the DB and gateway settle).
+      resumeDelayMs: int('VIDEO_RESUME_DELAY_MS', 20000),
+      // Longest on-screen caption, in characters (about two short lines).
+      captionMaxChars: Math.max(20, int('VIDEO_CAPTION_MAX_CHARS', 84)),
+      // Scene length bounds (seconds) when a beat has no usable estimate.
+      sceneMinSec: int('VIDEO_SCENE_MIN_SEC', 10),
+      sceneMaxSec: int('VIDEO_SCENE_MAX_SEC', 120),
+      sceneDefaultSec: int('VIDEO_SCENE_DEFAULT_SEC', 40),
+      // Student player: how often it re-reads the lesson videos while a run is in progress.
+      playerRefreshMs: Math.max(5000, int('VIDEO_PLAYER_REFRESH_MS', 20000)),
+      // Admin course panel: how often it re-reads the run's progress.
+      adminRefreshMs: Math.max(2000, int('VIDEO_ADMIN_REFRESH_MS', 4000)),
     },
 
     vision: {

@@ -2492,18 +2492,32 @@ const CoursePlayer = ({
   const liveBeatIdx = checkPending ? checkPending.beatIdx : (liveMeta?.beatIdx ?? 0)
 
   // Fetch published VideoOutput records from GET /api/v1/courses/:courseId/videos
+  // While lesson videos are still being generated, check again (interval set by the backend) so a
+  // lesson's video replaces the live class as soon as it is ready (no page reload needed).
+  const [videoGenLive, setVideoGenLive] = useState(null)
+  // Which course the lesson-video list has been loaded for: until then the page cannot know
+  // whether a lesson has a video, so nothing may start narrating.
+  const [videoInfoCourseId, setVideoInfoCourseId] = useState(null)
   useEffect(() => {
     if (!course?.id) return;
     let active = true;
-    api.getCourseVideos(course.id)
-      .then((res) => {
-        if (!active) return;
-        if (Array.isArray(res?.videos)) {
-          setPublishedVideos(res.videos);
-        }
-      })
-      .catch(() => {});
-    return () => { active = false; };
+    let timer = null;
+    const load = () => {
+      api.getCourseVideos(course.id)
+        .then((res) => {
+          if (!active) return;
+          if (Array.isArray(res?.videos)) {
+            setPublishedVideos(res.videos);
+          }
+          const vg = res?.videoGeneration || null;
+          setVideoGenLive(vg);
+          setVideoInfoCourseId(course.id);
+          if (vg?.active && vg.playerRefreshMs) timer = setTimeout(load, vg.playerRefreshMs);
+        })
+        .catch(() => { if (active) setVideoInfoCourseId(course.id); });
+    };
+    load();
+    return () => { active = false; if (timer) clearTimeout(timer); };
   }, [course?.id, selectedLanguageCode]);
 
   const videoGenState = course?.curriculumData?.videoGeneration || course?.curriculum?.videoGeneration || null;
@@ -2537,14 +2551,71 @@ const CoursePlayer = ({
   // A video made for this lesson is played; otherwise the live animated class teaches the lesson
   // (a whole-course video is only used when the lesson has no beats).
   const lessonVideoReady = Boolean(activeLanguageVideo?.lessonId != null && String(activeLanguageVideo.lessonId) === String(activeLesson?.id));
-  const videoModeActive = hasAnyCourseVideo && (lessonVideoReady || !liveClassActive);
+  // ONE teaching surface per lesson, decided in one place (first match wins):
+  //   video     - this lesson's generated video
+  //   loading   - the lesson-video list is not loaded yet: show a loader, start nothing
+  //   preparing - a video run is in progress and this lesson has not failed in it
+  //   live      - the live AI class (lecture beats), when no video exists or is being made
+  //   video     - a whole-course video, for a lesson with no lecture beats
+  //   slides    - the document slide viewer with narration (last fallback)
+  const videoInfoLoaded = Boolean(course?.id) && videoInfoCourseId === course.id;
+  const lessonFailedInRun = (Array.isArray(videoGenLive?.failedLessons) ? videoGenLive.failedLessons : [])
+    .some((f) => String(f?.lessonId) === String(activeLesson?.id));
+  const wholeCourseVideo = hasAnyCourseVideo && activeLanguageVideo?.lessonId == null && activeLanguageVideo?.lessonNumber == null;
+  const playerMode = lessonVideoReady ? 'video'
+    : !videoInfoLoaded ? 'loading'
+    : (videoGenLive?.active && !lessonFailedInRun) ? 'preparing'
+    : liveClassActive ? 'live'
+    : wholeCourseVideo ? 'video'
+    : 'slides';
+  const videoModeActive = playerMode === 'video';
+  const showLiveClass = playerMode === 'live';
+  const lessonVideoPending = playerMode === 'preparing';
+  // No slide/lecture narration while the video, its preparing screen or the loader is shown.
+  const videoStageActive = playerMode === 'video' || playerMode === 'preparing' || playerMode === 'loading';
+  // The lesson video (or its preparing screen) is shown as one edge-to-edge 16:9 player.
+  const lessonVideoView = playerMode === 'video' || playerMode === 'preparing';
+
+  // Leaving a narrated surface (live class / slides) for the video, its preparing screen or the
+  // loader: stop the lecture voice at once, so it never talks over the video. ARIA's own answer is
+  // left alone (it pauses the video itself and resumes it when done).
+  useEffect(() => {
+    if (playerMode === 'live' || playerMode === 'slides') return;
+    if (isAriaSpeakingRef.current || isAnsweringRef.current) return;
+    if (playingRef.current) {
+      playingRef.current = false;
+      setPlaying(false);
+    }
+    haltAllSkillBridgeAudio();
+  }, [playerMode]);
+
+  // Switching lessons: nothing of the previous lesson may keep running (ARIA's answer, a pending
+  // "resume the video" after it, a check question already asked, the lecture voice). The old
+  // <video> unmounts by itself (it is keyed by its URL); the ref already points at the new one.
+  const previousLessonIdRef = useRef(activeLessonId)
+  useEffect(() => {
+    if (previousLessonIdRef.current === activeLessonId) return;
+    previousLessonIdRef.current = activeLessonId;
+    try { chatAbortControllerRef.current?.abort?.(); } catch (_) { /* already finished */ }
+    chatAbortControllerRef.current = null;
+    haltAllSkillBridgeAudio();
+    isAriaSpeakingRef.current = false;
+    isAnsweringRef.current = false;
+    setIsAriaSpeaking(false);
+    wasVideoPlayingRef.current = false;
+    wasLecturePlayingRef.current = false;
+    askedVideoChecksRef.current = new Set();
+    const vm = voiceManagerRef.current;
+    vm?.setLecturePlaying?.(false);
+    if (vm && vm.state && vm.state !== TutorState.SLEEPING) vm.returnToSleep?.();
+  }, [activeLessonId]);
   const videoScenes = lessonVideoReady && Array.isArray(activeLanguageVideo?.scenes) ? activeLanguageVideo.scenes : [];
   const videoScenesRef = useRef([])
   videoScenesRef.current = videoScenes
 
   // Autonomous AI Tutor: Automatically activate teaching ONLY when using slide narration (never when AI Video is active)
   useEffect(() => {
-    const usingAiVideo = videoModeActive;
+    const usingAiVideo = videoStageActive;
     if (usingAiVideo) {
       if (playing) {
         playingRef.current = false;
@@ -2557,7 +2628,7 @@ const CoursePlayer = ({
       playingRef.current = true;
       setPlaying(true);
     }
-  }, [loadingExplanation, explanation, sentences.length, playing, videoModeActive])
+  }, [loadingExplanation, explanation, sentences.length, playing, videoStageActive])
 
   // Pre-buffer first 3 sentences of the active slide into memory so playback starts instantaneously
   useEffect(() => {
@@ -3054,7 +3125,7 @@ const CoursePlayer = ({
 
   // Speech TTS handler with clean speech text and natural Google Voice human cadence
   useEffect(() => {
-    const usingAiVideo = videoModeActive;
+    const usingAiVideo = videoStageActive;
     if (usingAiVideo) return;
     if (playing && !muted && !loadingExplanation && sentences.length > 0) {
       let isCancelled = false;
@@ -3495,7 +3566,7 @@ const CoursePlayer = ({
       }
       setActiveSpokenWord('');
     }
-  }, [playing, muted, sentences, loadingExplanation, activeLesson?.id, selectedLanguageCode, preferredVoiceLangCode, aiVoiceConfig, videoModeActive]);
+  }, [playing, muted, sentences, loadingExplanation, activeLesson?.id, selectedLanguageCode, preferredVoiceLangCode, aiVoiceConfig, videoStageActive]);
 
   useEffect(() => {
     activeLessonRef.current = activeLesson
@@ -3814,10 +3885,11 @@ const CoursePlayer = ({
 
         {/* Multilingual Teaching Language Switcher */}
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {!hasAnyCourseVideo && !liveClassActive && (videoGenState?.status === 'QUEUED' || videoGenState?.status === 'PROCESSING' || videoGenState?.status === 'GENERATING_SCRIPT' || videoGenState?.status === 'TRANSLATING' || videoGenState?.status === 'GENERATING_AUDIO' || videoGenState?.status === 'RENDERING') && (
+          {/* Live run status (the video frame already says so while this lesson is being prepared). */}
+          {videoGenLive?.active && playerMode !== 'preparing' && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-semibold text-orange-600">
               <span className="h-1.5 w-1.5 rounded-full bg-orange-500 animate-pulse" />
-              Generating AI Video ({videoGenState?.progress || 0}%)
+              Generating AI Video ({videoGenLive?.progress || 0}%)
             </span>
           )}
           <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
@@ -4024,6 +4096,10 @@ const CoursePlayer = ({
             )}
 
             <style>{`
+              /* Lesson video captions: smaller, so they do not cover the slide's tip card */
+              .lesson-parts { scrollbar-width: none; }
+              .lesson-parts::-webkit-scrollbar { display: none; }
+              .lesson-video video::cue { font-size: 0.72em; line-height: 1.3; background: rgba(2, 6, 23, 0.72); color: #f8fafc; }
               @keyframes pulse-glow {
                 0%, 100% { transform: scale(1); filter: drop-shadow(0 0 16px rgba(245,130,32,0.35)); }
                 50% { transform: scale(1.04); filter: drop-shadow(0 0 28px rgba(245,130,32,0.60)); }
@@ -4050,7 +4126,9 @@ const CoursePlayer = ({
               {/* Split Content: Presentation Slide (Left) & Tutor Avatar (Right) */}
               <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-center my-0.5 sm:my-1">
                 {/* Left Universal Document Viewer Canvas Container */}
-                <div className="md:col-span-7 lg:col-span-8 bg-[#0b1329] rounded-2xl border-2 border-slate-700/80 p-2.5 sm:p-3 h-full flex flex-col justify-between overflow-hidden shadow-2xl relative min-h-[180px]">
+                <div className={lessonVideoView
+                  ? 'md:col-span-8 lg:col-span-9 bg-black rounded-2xl h-full flex flex-col justify-center overflow-hidden shadow-2xl relative min-h-[180px]'
+                  : 'md:col-span-7 lg:col-span-8 bg-[#0b1329] rounded-2xl border-2 border-slate-700/80 p-2.5 sm:p-3 h-full flex flex-col justify-between overflow-hidden shadow-2xl relative min-h-[180px]'}>
                   {/* Main Display Canvas: Slide Screen Only */}
                   <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden relative">
                     {/* Non-intrusive floating explanation badge while assistant pre-warms explanation */}
@@ -4080,7 +4158,28 @@ const CoursePlayer = ({
                     )}
 
                     {/* Single Unified Player: AI Video when generated, otherwise Slide/Document Viewer */}
-                    {liveClassActive ? (
+                    {playerMode === 'loading' ? (
+                      <div className="flex-1 min-h-0 flex items-center justify-center">
+                        <div className="flex items-center gap-2 text-slate-300">
+                          <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#ff8c21]/20 border-t-[#ff8c21]" />
+                          <span className="font-semibold text-xs">Loading lesson...</span>
+                        </div>
+                      </div>
+                    ) : lessonVideoPending ? (
+                      <div className="flex-1 min-h-0 flex items-center justify-center">
+                        <div className="relative w-full max-h-full aspect-video mx-auto rounded-xl bg-[#3B2547] overflow-hidden flex flex-col items-center justify-center text-center px-6">
+                          <div className="h-14 w-14 animate-spin rounded-full border-4 border-[#F59E0B]/25 border-t-[#F59E0B] mb-5" />
+                          <p className="text-white text-lg sm:text-xl font-bold mb-1">Preparing your animated lesson</p>
+                          <p className="text-slate-300 text-xs sm:text-sm max-w-md">
+                            {String(videoGenLive?.currentLessonId ?? '') === String(activeLesson?.id ?? '-')
+                              ? `This lesson's video is being made now${videoGenLive?.stageLanguage ? ` (${String(videoGenLive.stageLanguage).toUpperCase()})` : ''}.`
+                              : `Videos are being made lesson by lesson${videoGenLive?.lessonsTotal ? ` (${Math.min((videoGenLive.lessonsDone || 0) + 1, videoGenLive.lessonsTotal)} of ${videoGenLive.lessonsTotal})` : ''}.`}
+                            {' '}It will start here automatically when it is ready.
+                          </p>
+                        </div>
+                      </div>
+                    ) : showLiveClass ? (
+                      <>
                       <LiveClassStage
                         beats={lectureBeats || []}
                         beatIdx={liveBeatIdx}
@@ -4096,14 +4195,14 @@ const CoursePlayer = ({
                         onOpenSourceSlide={() => setEnlargedVisual({ dataUrl: currentDocPage?.image, name: currentDocPage?.title })}
                         onSkipCheck={skipCheckQuestion}
                       />
+                      </>
                     ) : videoModeActive ? (
-                      <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
-                        <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-[#0b1329] shadow-lg relative flex flex-col items-center justify-center">
+                      <div className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden">
+                        <div className="lesson-video relative w-full max-h-full aspect-video mx-auto bg-black overflow-hidden flex items-center justify-center">
                           <video
                             ref={videoPlayerRef}
                             key={`${activeLanguageVideo.language}-${activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url}`}
                             src={api.getAuthenticatedVideoUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
-                            poster={currentDocPage?.image || activeVisual?.dataUrl || activeVisual?.url || undefined}
                             preload="auto"
                             controls
                             playsInline
@@ -4115,6 +4214,14 @@ const CoursePlayer = ({
                             }}
                             onPlay={() => {
                               autoPlayNextVideoRef.current = false;
+                              // One voice at a time: playing the video stops ARIA if it is still talking.
+                              const vm = voiceManagerRef.current;
+                              if (vm && (vm.isTutorSpeaking || (vm.state && vm.state !== TutorState.SLEEPING))) {
+                                try { chatAbortControllerRef.current?.abort?.(); } catch (_) {}
+                                haltAllSkillBridgeAudio();
+                                vm.returnToSleep?.();
+                              }
+                              wasVideoPlayingRef.current = false;
                               // Pressing play while a question is open means "skip it".
                               if (checkPendingRef.current && !checkPendingRef.current.answer) {
                                 clearCheckPending();
@@ -4161,7 +4268,7 @@ const CoursePlayer = ({
                                 setTimeout(() => setActiveLessonId(nextLesson.id), 800);
                               }
                             }}
-                            className="w-full h-full max-h-full object-contain bg-[#0b1329]"
+                            className="w-full h-full object-contain bg-black"
                           >
                             {(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl) && (
                               <track
@@ -4177,7 +4284,41 @@ const CoursePlayer = ({
                             <VideoCheckOverlay checkState={checkPending} tutorName={aiTutorName} onSkip={skipCheckQuestion} />
                           )}
                         </div>
-                        <div className="shrink-0 mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-300 px-1 flex-wrap">
+                        {videoScenes.length > 1 && (
+                          <div className="lesson-parts shrink-0 px-3 pt-2 flex gap-1.5 overflow-x-auto" role="list" aria-label="Lesson parts">
+                            {videoScenes.map((sc, i) => {
+                              const start = Number(sc.start) || 0;
+                              const end = Number(sc.end) || start;
+                              const current = elapsedSeconds >= Math.floor(start) && (i === videoScenes.length - 1 || elapsedSeconds < Math.floor(end));
+                              const len = Math.max(0, Math.round(end - start));
+                              return (
+                                <button
+                                  key={`${sc.beatIndex ?? i}`}
+                                  ref={current ? (el) => el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) : undefined}
+                                  type="button"
+                                  role="listitem"
+                                  onClick={() => {
+                                    const v = videoPlayerRef.current;
+                                    if (!v) return;
+                                    v.currentTime = start + 0.05;
+                                    v.play?.().catch(() => {});
+                                  }}
+                                  title={sc.title || `Part ${i + 1}`}
+                                  className={`shrink-0 max-w-[220px] flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition cursor-pointer ${
+                                    current
+                                      ? 'bg-[#ff8c21]/15 border-[#ff8c21] text-white'
+                                      : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:border-slate-500'
+                                  }`}
+                                >
+                                  <span className={`font-bold ${current ? 'text-[#ff8c21]' : 'text-slate-400'}`}>{i + 1}</span>
+                                  <span className="truncate font-semibold">{sc.title || `Part ${i + 1}`}</span>
+                                  <span className="text-slate-400 tabular-nums">{Math.floor(len / 60)}:{String(len % 60).padStart(2, '0')}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div className="shrink-0 py-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-300 px-3 flex-wrap">
                           <span>
                             🎬 AI Course Video • Language: <strong className="text-white uppercase">{activeLanguageVideo.language}</strong>
                           </span>
@@ -4315,7 +4456,7 @@ const CoursePlayer = ({
                 </div>
 
                 {/* Right ARIA Tutor Circle Avatar with Human Educator Avatar */}
-                <div className="md:col-span-5 lg:col-span-4 h-full flex flex-col items-center justify-center text-center border-t md:border-t-0 md:border-l border-white/10 pt-3 md:pt-0 px-2 sm:px-4">
+                <div className={`${lessonVideoView ? 'md:col-span-4 lg:col-span-3' : 'md:col-span-5 lg:col-span-4'} h-full flex flex-col items-center justify-center text-center border-t md:border-t-0 md:border-l border-white/10 pt-3 md:pt-0 px-2 sm:px-4`}>
                   {/* Circular Avatar Frame with Human Educator Avatar (Clickable to call) */}
                   <button
                     type="button"
@@ -4365,7 +4506,7 @@ const CoursePlayer = ({
               </div>
 
               {/* Subtitle Caption Overlay (only when using slide narration fallback) */}
-              {!videoModeActive && showCC && (
+              {!videoStageActive && showCC && (
                 <div className="shrink-0 bg-[#040814]/90 backdrop-blur-md rounded-lg py-1.5 sm:py-2 px-3 sm:px-4 border border-white/10 mt-1.5 sm:mt-2 text-center">
                   <p className="text-xs sm:text-sm text-white font-medium leading-relaxed italic truncate">
                     {loadingExplanation && !explanation
@@ -4377,7 +4518,7 @@ const CoursePlayer = ({
             </div>
 
             {/* SLEEK DARK BLUE VIDEO PLAYER CONTROL BAR (only when using slide narration fallback) */}
-            {!videoModeActive && (
+            {!videoStageActive && (
             <div className="shrink-0 bg-[#081a38] text-white px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 border-t border-white/10 select-none">
               {/* Left Controls: Play/Pause, Volume/Mute, Timestamp */}
               <div className="flex items-center gap-2 sm:gap-3 shrink-0">

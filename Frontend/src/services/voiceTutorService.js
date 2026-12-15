@@ -266,6 +266,33 @@ const NAME_PHONETIC_VARIANTS = {
   kimi: ['kimi', 'kimmy', 'kimmie', 'kim', 'keemi', 'key me', 'ki mi', 'kemy', 'gimme', 'give me']
 };
 
+/**
+ * Strict wake check, used while a lesson video or lecture is playing: the narration itself is
+ * heard by the microphone and often says words like "area" or "audio", which the loose matcher
+ * treats as the name. Here only a greeting + the name ("hey ARIA", "ok Arya"), the configured
+ * wake phrase, or the name in a native script wakes the tutor.
+ */
+const STRICT_NAME_VARIANTS = ['aria', 'arya', 'aarya', 'ariya', 'arria', 'aeria'];
+const STRICT_NATIVE_NAME = /(?:आरिया|आर्या|ஆரியா|ஆர்யா|அரியா|আরিয়া|আরিয়া|ఆరియా|ఆర్యా|అరియా|阿莉娅|阿丽娅|阿里亚|艾莉亚|艾丽娅)/u;
+const GREETING_WORDS = '(?:hey|hi|hello|ok|okay|hai|helo|hay|heya|hiya)';
+
+export const containsStrictWakeWord = (text, customWakeWord = null, aiName = null) => {
+  const normalized = normalizeTranscript(text);
+  if (!normalized) return false;
+  if (KNOWN_SELF_ECHO_PATTERNS.some((pattern) => pattern.test(normalized))) return false;
+
+  const wakeNorm = normalizeTranscript(customWakeWord || '');
+  if (wakeNorm && !GREETING_ONLY_SET.has(wakeNorm) && wakeNorm.includes(' ') && normalized.includes(wakeNorm)) {
+    return true;
+  }
+  const names = new Set(STRICT_NAME_VARIANTS);
+  const custom = String(aiName || '').trim().toLowerCase();
+  if (custom) names.add(custom);
+  const escaped = [...names].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  if (new RegExp(`\\b${GREETING_WORDS}\\s+(?:${escaped})\\b`, 'i').test(normalized)) return true;
+  return STRICT_NATIVE_NAME.test(normalized);
+};
+
 export const containsWakeWord = (text, customWakeWord = null, aiName = null) => {
   if (!text) {
     return false;
@@ -2083,7 +2110,8 @@ export class VoiceTutorManager {
       this.isLecturePlaying &&
       (this.state === TutorState.SLEEPING || this.state === TutorState.RETURN_TO_SLEEP)
     ) {
-      if (containsWakeWord(text, this.wakeWord, this.aiName)) {
+      // The lesson's own narration reaches the microphone: only a clear "Hey ARIA" counts.
+      if (containsStrictWakeWord(text, this.wakeWord, this.aiName)) {
         if (this.isTranscriptSelfEcho(text)) {
           this.log(
             LogCategory.ECHO_REJECT,

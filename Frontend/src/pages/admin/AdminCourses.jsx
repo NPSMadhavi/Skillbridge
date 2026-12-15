@@ -37,7 +37,23 @@ const AdminCourses = () => {
   // Lesson video generation state (one slides + voice video per lesson)
   const [videoStatus, setVideoStatus] = useState(null)
   const [videoGenerating, setVideoGenerating] = useState(false)
-  const [videoLanguages, setVideoLanguages] = useState(['en', 'te', 'ta', 'bn', 'hi'])
+  // Languages come from the backend (VIDEO_LANGUAGES + what the video engine supports).
+  const [availableVideoLanguages, setAvailableVideoLanguages] = useState([])
+  const [videoLanguages, setVideoLanguages] = useState([])
+  const [videoRefreshMs, setVideoRefreshMs] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    api.getVideoGenerationOptions()
+      .then((opts) => {
+        if (!active) return
+        setAvailableVideoLanguages(opts.languages || [])
+        setVideoLanguages(opts.defaultLanguages || opts.languages || [])
+        setVideoRefreshMs(Number(opts.adminRefreshMs) || 0)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
 
 
   const totalPages = Math.max(1, Math.ceil(coursesList.length / pageSize))
@@ -114,8 +130,7 @@ const AdminCourses = () => {
 
   useEffect(() => {
     if (!viewingCourse?.id) return
-    const st = String(videoStatus?.status || '').toUpperCase()
-    if (!st || st === 'NOT_STARTED' || st === 'COMPLETED' || st === 'FAILED' || st === 'CANCELLED') return
+    if (!videoStatus?.active || !videoRefreshMs) return
 
     const timer = setInterval(async () => {
       try {
@@ -134,10 +149,10 @@ const AdminCourses = () => {
           }
         }
       } catch (_) {}
-    }, 4000)
+    }, videoRefreshMs)
 
     return () => clearInterval(timer)
-  }, [viewingCourse?.id, videoStatus?.status])
+  }, [viewingCourse?.id, videoStatus?.active, videoRefreshMs])
 
   const handleGenerateVideos = async () => {
     if (!viewingCourse?.id) return
@@ -154,6 +169,7 @@ const AdminCourses = () => {
         status: res.status || 'QUEUED',
         progress: 5,
         languages: res.languages || videoLanguages,
+        active: true,
       })
       toast.info('Lesson video generation started in the background.')
     } catch (err) {
@@ -852,7 +868,7 @@ const AdminCourses = () => {
                             <span>Lesson Videos</span>
                           </p>
                           <p className="text-[11px] text-muted">
-                            One video per lesson: teacher slides, voice and subtitles, timed to the lesson narration
+                            One animated explainer per lesson: line drawings that draw themselves on as the teacher explains, with voice and subtitles
                           </p>
                         </div>
                         <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
@@ -872,6 +888,14 @@ const AdminCourses = () => {
                         const st = String(videoStatus?.status || '').toUpperCase()
                         const isActive = st && st !== 'NOT_STARTED' && st !== 'COMPLETED' && st !== 'FAILED' && st !== 'CANCELLED'
                         if (!isActive) return null
+                        if (videoStatus?.running === false) {
+                          return (
+                            <p className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                              This run was interrupted (the server restarted). It resumes automatically shortly after the
+                              server starts, or click Generate to continue now. Finished lessons are kept.
+                            </p>
+                          )
+                        }
                         return (
                           <div className="space-y-1">
                             <div className="h-1.5 w-full rounded-full bg-panel overflow-hidden">
@@ -932,26 +956,20 @@ const AdminCourses = () => {
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap gap-1.5">
-                          {[
-                            { code: 'en', label: 'EN' },
-                            { code: 'te', label: 'TE' },
-                            { code: 'ta', label: 'TA' },
-                            { code: 'bn', label: 'BN' },
-                            { code: 'hi', label: 'HI' },
-                          ].map((l) => {
-                            const active = videoLanguages.includes(l.code)
+                          {availableVideoLanguages.map((code) => {
+                            const active = videoLanguages.includes(code)
                             return (
                               <button
-                                key={l.code}
+                                key={code}
                                 type="button"
-                                onClick={() => toggleVideoLanguage(l.code)}
+                                onClick={() => toggleVideoLanguage(code)}
                                 className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-bold border transition ${
                                   active
                                     ? 'bg-orange/15 border-orange text-orange'
                                     : 'bg-panel border-line text-muted'
                                 }`}
                               >
-                                {l.label}
+                                {code.toUpperCase()}
                               </button>
                             )
                           })}
@@ -968,7 +986,7 @@ const AdminCourses = () => {
                           )}
                           <button
                             type="button"
-                            disabled={videoGenerating || (videoStatus?.status && !['NOT_STARTED', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(String(videoStatus.status).toUpperCase()))}
+                            disabled={videoGenerating || Boolean(videoStatus?.active)}
                             onClick={handleGenerateVideos}
                             className="cursor-pointer rounded-lg bg-orange px-3 py-1.5 text-[11px] font-semibold text-white hover:brightness-105 disabled:opacity-50 transition border-0"
                           >

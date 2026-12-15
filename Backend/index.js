@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 
 import authRoutes from './routes/auth.js';
 import adminRoutes from './routes/admin.js';
-import coursesRoutes from './routes/courses.js';
+import coursesRoutes, { resumeInterruptedCourseVideos } from './routes/courses.js';
 import ttsRoutes from './routes/tts.js';
 import superAdminRoutes from './routes/superAdmin.js';
 import assistantRoutes from './routes/assistantRoutes.js';
@@ -31,7 +31,7 @@ import { tenantService } from './services/tenantService.js';
 import { ensureMasterDatabase } from './services/masterDatabaseService.js';
 import { runDailyBackup } from './scripts/daily_backup.js';
 import { runStartupDiagnostics } from './services/diagnosticService.js';
-import { getAiConfigWarnings } from './config/aiConfig.js';
+import aiConfig, { getAiConfigWarnings } from './config/aiConfig.js';
 import { requestTelemetryMiddleware } from './middleware/requestTelemetry.js';
 
 // Auto-detect development mode from npm script, runner, or flag
@@ -391,6 +391,13 @@ const server = app.listen(PORT, async () => {
   } catch (diagErr) {
     console.warn('[Startup Diagnostics] Notice running diagnostics:', diagErr.message);
   }
+
+  // Course videos are generated inside this process; continue any run a restart interrupted.
+  // Short delay so a burst of nodemon reloads does not start (and kill) several resumes.
+  const resumeTimer = setTimeout(() => {
+    resumeInterruptedCourseVideos().catch((err) => console.warn('[VideoGen] Resume notice:', err.message));
+  }, aiConfig.video.resumeDelayMs);
+  if (typeof resumeTimer.unref === 'function') resumeTimer.unref();
 
   // Schedule automated daily database backup (every 24 hours)
   const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;

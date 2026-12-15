@@ -6,15 +6,52 @@ import { pipeline } from 'stream/promises';
 import { getChatGatewayUrl, getPythonServiceUrl, getGatewayHeaders } from '../config/gateway.js';
 import aiConfig from '../config/aiConfig.js';
 
-const DEFAULT_AVATARS = ['female_teacher_01', 'male_teacher_01'];
-const AVATAR_LAYOUTS = new Set(['avatar_with_slides', 'pip', 'fullscreen_avatar']);
 const ACTIVE_POLLS = new Map();
-const CANCELLED_COURSES = new Set();
 
-export function cancelCoursePoll(courseId) {
+/** True while this backend process is generating videos for the course. */
+export function isCourseVideoRunning(courseId) {
+  return ACTIVE_POLLS.has(String(courseId));
+}
+
+/** Statuses that mean "a run is in progress" (anything else is finished or never started). */
+export const VIDEO_TERMINAL_STATUSES = ['NOT_STARTED', 'COMPLETED', 'FAILED', 'CANCELLED'];
+
+/**
+ * The stored run state as the screens need it: running = this process is working on it;
+ * active = a run is in progress and running (an in-progress status with running=false was
+ * interrupted by a restart); refresh intervals for the screens that poll it.
+ */
+export function describeVideoGeneration(courseId, videoGeneration) {
+  if (!videoGeneration) return videoGeneration;
+  const running = isCourseVideoRunning(courseId);
+  const status = String(videoGeneration.status || '').toUpperCase();
+  return {
+    ...videoGeneration,
+    running,
+    active: running && Boolean(status) && !VIDEO_TERMINAL_STATUSES.includes(status),
+    playerRefreshMs: aiConfig.video.playerRefreshMs,
+  };
+}
+
+// Engine job statuses (lower case).
+const JOB_DONE = new Set(['completed', 'succeeded', 'done']);
+const JOB_FAILED = new Set(['failed', 'error', 'cancelled']);
+
+// Lesson runs: each run of a course holds a token; a newer run or a cancel replaces it and the
+// older loop stops at its next step. ACTIVE_ENGINE_JOBS is the engine job a run is waiting on.
+const RUN_TOKENS = new Map();
+const ACTIVE_ENGINE_JOBS = new Map();
+
+/** Stop the course's video run (if any) and cancel the engine job it is waiting on. */
+export function cancelCoursePoll(courseId, { engineJobId = null } = {}) {
   if (!courseId) return;
-  CANCELLED_COURSES.add(String(courseId));
-  ACTIVE_POLLS.delete(String(courseId));
+  const key = String(courseId);
+  ACTIVE_POLLS.delete(key);
+  RUN_TOKENS.delete(key);
+  for (const jobId of new Set([ACTIVE_ENGINE_JOBS.get(key), engineJobId].filter(Boolean))) {
+    deleteJob(jobId).catch(() => {});
+  }
+  ACTIVE_ENGINE_JOBS.delete(key);
 }
 
 function getVideoBaseUrl() {
@@ -22,16 +59,78 @@ function getVideoBaseUrl() {
   return `${String(base).replace(/\/+$/, '')}/api/v1/video-generation`;
 }
 
+function parseTimestamp(ts) {
+  const m = String(ts).trim().match(/(\d+):(\d{2}):(\d{2})[.,](\d{1,3})/);
+  if (!m) return null;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, '0')) / 1000;
+}
+
+function formatVttTimestamp(sec) {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const h = String(Math.floor(ms / 3600000)).padStart(2, '0');
+  const m = String(Math.floor((ms % 3600000) / 60000)).padStart(2, '0');
+  const s = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
+  return `${h}:${m}:${s}.${String(ms % 1000).padStart(3, '0')}`;
+}
+
+/** Split one long caption into short pieces: by sentence, then by words, never over maxChars. */
+export function splitCaptionText(text, maxChars = aiConfig.video.captionMaxChars) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  // A full stop ends a sentence only before a word that does not start in lower case or with a
+  // digit, so "3.5 m", "e.g. gloves" and "ext. 4021" stay in one caption.
+  const sentences = clean.split(/(?<=[.!?।॥]["')\]]*)\s+(?![a-z0-9])/u);
+  const pieces = [];
+  for (const raw of sentences) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+    if (sentence.length <= maxChars) { pieces.push(sentence); continue; }
+    // Long sentence: break at commas/semicolons first, then by words.
+    const words = sentence.split(' ');
+    const parts = Math.ceil(sentence.length / maxChars);
+    const target = Math.ceil(sentence.length / parts);
+    let current = '';
+    for (const word of words) {
+      const trial = current ? `${current} ${word}` : word;
+      const atClause = /[,;:]$/.test(current) && current.length >= target * 0.6;
+      if (current && (trial.length > maxChars || atClause || current.length >= target)) {
+        pieces.push(current);
+        current = word;
+      } else {
+        current = trial;
+      }
+    }
+    if (current) pieces.push(current);
+  }
+  return pieces;
+}
+
 /**
- * Convert SRT subtitle content into WebVTT so HTML5 <video><track> plays natively.
+ * SRT -> WebVTT. The video engine wrote one caption per scene (a whole paragraph); each is split
+ * into short captions timed by their share of the scene's characters, so they follow the voice.
  */
 export function srtToVtt(srtContent = '') {
-  const body = String(srtContent || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
-    .trim();
-  return `WEBVTT\n\n${body}\n`;
+  const blocks = String(srtContent || '').replace(/\r\n?/g, '\n').trim().split(/\n{2,}/);
+  const cues = [];
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    const timeIdx = lines.findIndex((l) => l.includes('-->'));
+    if (timeIdx < 0) continue;
+    const [startRaw, endRaw] = lines[timeIdx].split('-->');
+    const start = parseTimestamp(startRaw);
+    const end = parseTimestamp(endRaw);
+    const text = lines.slice(timeIdx + 1).join(' ').trim();
+    if (start == null || end == null || !text) continue;
+    const pieces = splitCaptionText(text);
+    const totalChars = pieces.reduce((n, p) => n + p.length, 0) || 1;
+    let t = start;
+    pieces.forEach((piece, i) => {
+      const pieceEnd = i === pieces.length - 1 ? end : t + (end - start) * (piece.length / totalChars);
+      cues.push(`${formatVttTimestamp(t)} --> ${formatVttTimestamp(pieceEnd)}\n${piece}`);
+      t = pieceEnd;
+    });
+  }
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
 }
 
 export function getCourseVideosDir(courseId) {
@@ -41,7 +140,7 @@ export function getCourseVideosDir(courseId) {
 export async function checkHealth() {
   const res = await axios.get(`${getVideoBaseUrl()}/health`, {
     headers: getGatewayHeaders(),
-    timeout: 5000,
+    timeout: aiConfig.video.requestTimeoutMs,
   });
   return res.data;
 }
@@ -50,56 +149,17 @@ export async function getSupportedLanguages() {
   try {
     const res = await axios.get(`${getVideoBaseUrl()}/languages`, {
       headers: getGatewayHeaders(),
-      timeout: 5000,
+      timeout: aiConfig.video.requestTimeoutMs,
     });
     const list = res.data?.languages || res.data;
-    return Array.isArray(list) && list.length > 0 ? list : aiConfig.video.languages;
+    // The engine may answer with codes or with { code, name } objects.
+    const codes = (Array.isArray(list) ? list : [])
+      .map((l) => String(typeof l === 'string' ? l : l?.code || '').trim().toLowerCase())
+      .filter(Boolean);
+    return codes.length > 0 ? codes : aiConfig.video.languages;
   } catch {
     return aiConfig.video.languages;
   }
-}
-
-export async function getAvatars() {
-  try {
-    const res = await axios.get(`${getVideoBaseUrl()}/avatars`, {
-      headers: getGatewayHeaders(),
-      timeout: 5000,
-    });
-    const list = res.data?.avatars || res.data;
-    return Array.isArray(list) && list.length > 0 ? list : DEFAULT_AVATARS;
-  } catch {
-    return DEFAULT_AVATARS;
-  }
-}
-
-/**
- * Resolve requested layout with automatic fallback to slides_with_audio if avatar service (8096) is not ready.
- */
-export async function resolveEffectiveLayout(requestedLayout = 'avatar_with_slides') {
-  const normalized = String(requestedLayout || 'avatar_with_slides').trim();
-  if (!AVATAR_LAYOUTS.has(normalized)) {
-    return normalized;
-  }
-  try {
-    const health = await checkHealth();
-    const avatarInfo = health?.components?.avatar ?? health?.avatar ?? health?.services?.avatar;
-    const avatarReady =
-      avatarInfo === true ||
-      avatarInfo === 'ok' ||
-      avatarInfo === 'healthy' ||
-      avatarInfo?.status === 'ok' ||
-      avatarInfo?.status === 'healthy' ||
-      avatarInfo?.available === true ||
-      avatarInfo?.ready === true;
-
-    if (avatarInfo !== undefined && !avatarReady) {
-      console.warn('[VideoGen] Avatar service not ready; falling back to slides_with_audio layout.');
-      return 'slides_with_audio';
-    }
-  } catch {
-    // If health probe itself fails, keep requested layout or fallback only on explicit avatar unavailability
-  }
-  return normalized;
 }
 
 export async function createVideoJob({
@@ -108,35 +168,30 @@ export async function createVideoJob({
   title = '',
   text = '',
   languages = aiConfig.video.languages,
-  avatarProfile = 'female_teacher_01',
-  layout = 'avatar_with_slides',
-  resolution = '1920x1080',
-  fps = 25,
+  layout = aiConfig.video.layout,
+  resolution = aiConfig.video.resolution,
+  fps = aiConfig.video.fps,
   generateSubtitles = true,
   generateSceneVideos = true,
   scenes = null,
-  voiceGender = 'female',
+  voiceGender = aiConfig.video.voiceGender,
 } = {}) {
-  const effectiveLayout = await resolveEffectiveLayout(layout);
+  const hasScenes = Array.isArray(scenes) && scenes.length > 0;
   const textLength = String(text || '').trim().length;
   const wantFile = aiConfig.video.sendSourceFile || textLength < aiConfig.video.minTextChars;
   const hasFile = Boolean(wantFile && filePath && fs.existsSync(filePath));
   const payload = {
     input: {
-      type: hasFile ? 'document' : (Array.isArray(scenes) && scenes.length ? 'scenes' : 'text'),
+      type: hasFile ? 'document' : (hasScenes ? 'scenes' : 'text'),
       title: String(title || 'Course Lesson').trim(),
-      text: String(text || '').slice(0, 120000),
-      ...(Array.isArray(scenes) && scenes.length ? { scenes } : {}),
+      // Language the scenes are written in: the engine translates from it, not from English.
+      language: aiConfig.lecture.baseLanguage,
+      text: String(text || '').slice(0, aiConfig.video.maxTextChars),
+      ...(hasScenes ? { scenes } : {}),
     },
     languages: Array.isArray(languages) && languages.length > 0 ? languages : aiConfig.video.languages,
-    avatar: { profile: avatarProfile || 'female_teacher_01' },
     voice: { gender: voiceGender === 'male' ? 'male' : 'female' },
-    video: {
-      resolution,
-      fps,
-      layout: effectiveLayout,
-      format: 'mp4',
-    },
+    video: { resolution, fps, layout, format: 'mp4' },
     options: {
       generate_subtitles: Boolean(generateSubtitles),
       generate_scene_videos: Boolean(generateSceneVideos),
@@ -151,21 +206,54 @@ export async function createVideoJob({
 
   const res = await axios.post(`${getVideoBaseUrl()}/jobs`, form, {
     headers: { ...form.getHeaders(), ...getGatewayHeaders() },
-    timeout: 60000,
+    timeout: aiConfig.video.submitTimeoutMs,
     maxBodyLength: Infinity,
     maxContentLength: Infinity,
   });
+  return res.data;
+}
 
-  return {
-    ...res.data,
-    layoutUsed: effectiveLayout,
-  };
+/** Engine briefly unreachable (restart, gateway reconnect): worth waiting and trying again. */
+function isTransientEngineError(err) {
+  const status = err?.response?.status;
+  if (status === 502 || status === 503 || status === 504) return true;
+  if (!err?.response && (err?.code || /ECONN|ETIMEDOUT|EAI_AGAIN|socket hang up|network/i.test(err?.message || ''))) return true;
+  return false;
+}
+
+/**
+ * For a job submit: only errors where the engine surely did NOT receive the job. After a timeout
+ * or a dropped connection the job may already be queued, and a retry would render the lesson twice.
+ */
+function isUndeliveredEngineError(err) {
+  const status = err?.response?.status;
+  if (status === 502 || status === 503) return true;
+  return !err?.response && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(err?.code);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function withEngineRetry(fn, {
+  attempts = aiConfig.video.retryAttempts,
+  delayMs = aiConfig.video.retryDelayMs,
+  label = 'video engine call',
+  retryable = isTransientEngineError,
+} = {}) {
+  for (let i = 1; ; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= attempts || !retryable(err)) throw err;
+      console.warn(`[VideoGen] ${label} failed (${err?.response?.status || err.code || err.message}); retry ${i}/${attempts - 1} in ${delayMs / 1000}s`);
+      await sleep(delayMs);
+    }
+  }
 }
 
 export async function getJobStatus(jobId) {
   const res = await axios.get(`${getVideoBaseUrl()}/jobs/${encodeURIComponent(jobId)}`, {
     headers: getGatewayHeaders(),
-    timeout: 15000,
+    timeout: aiConfig.video.requestTimeoutMs,
   });
   return res.data;
 }
@@ -176,7 +264,7 @@ export async function downloadOutputFile(jobId, language, filename, destPath) {
   const res = await axios.get(url, {
     headers: getGatewayHeaders({ Accept: '*/*' }),
     responseType: 'stream',
-    timeout: 180000,
+    timeout: aiConfig.video.downloadTimeoutMs,
   });
   await pipeline(res.data, fs.createWriteStream(destPath));
   return destPath;
@@ -185,12 +273,12 @@ export async function downloadOutputFile(jobId, language, filename, destPath) {
 export async function deleteJob(jobId) {
   const res = await axios.delete(`${getVideoBaseUrl()}/jobs/${encodeURIComponent(jobId)}`, {
     headers: getGatewayHeaders(),
-    timeout: 10000,
+    timeout: aiConfig.video.requestTimeoutMs,
   });
   return res.data;
 }
 
-async function updateCourseVideoState(targetPrisma, courseId, patch) {
+export async function updateCourseVideoState(targetPrisma, courseId, patch) {
   const existing = await targetPrisma.course.findUnique({
     where: { id: courseId },
     select: { curriculum: true },
@@ -218,164 +306,6 @@ async function updateCourseVideoState(targetPrisma, courseId, patch) {
   return nextVideoGen;
 }
 
-/**
- * Submit a video generation job, poll until completion, download MP4/SRT files locally,
- * and persist playback URLs in course.curriculum.videoGeneration.
- */
-export async function generateAndSyncCourseVideos({
-  targetPrisma,
-  courseId,
-  title,
-  text = '',
-  filePath = null,
-  fileName = '',
-  languages = aiConfig.video.languages,
-  avatarProfile = 'female_teacher_01',
-  layout = 'avatar_with_slides',
-}) {
-  if (ACTIVE_POLLS.has(courseId)) {
-    return ACTIVE_POLLS.get(courseId);
-  }
-  CANCELLED_COURSES.delete(String(courseId));
-
-  const runPromise = (async () => {
-    let jobId = null;
-    try {
-      await updateCourseVideoState(targetPrisma, courseId, {
-        status: 'QUEUED',
-        progress: 0,
-        error: null,
-        languages,
-        avatarProfile,
-        requestedLayout: layout,
-      });
-
-      const job = await createVideoJob({
-        filePath,
-        fileName,
-        title,
-        text,
-        languages,
-        avatarProfile,
-        layout,
-      });
-
-      jobId = job.job_id;
-      await updateCourseVideoState(targetPrisma, courseId, {
-        jobId,
-        status: job.status || 'queued',
-        progress: 5,
-        layout: job.layoutUsed || layout,
-        error: null,
-      });
-
-      // Poll every 5s up to 30 minutes
-      const deadline = Date.now() + 30 * 60 * 1000;
-      let latest = job;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 5000));
-        if (CANCELLED_COURSES.has(String(courseId))) {
-          return null;
-        }
-        latest = await getJobStatus(jobId);
-        const st = String(latest.status || '').toLowerCase();
-        const prog = typeof latest.progress === 'number' ? latest.progress : undefined;
-
-        await updateCourseVideoState(targetPrisma, courseId, {
-          // The engine reports stages like "TRANSLATING:hi"; the player knows the stage names only.
-          status: st.split(':')[0].toUpperCase() || 'PROCESSING',
-          stageLanguage: st.includes(':') ? st.split(':')[1] : null,
-          ...(prog !== undefined ? { progress: prog } : {}),
-          ...(latest.error ? { error: latest.error } : {}),
-        });
-
-        if (st === 'completed' || st === 'succeeded' || st === 'done') {
-          break;
-        }
-        if (st === 'failed' || st === 'error' || st === 'cancelled') {
-          throw new Error(latest.error || `Video generation job ${st}`);
-        }
-      }
-
-      const finalStatus = String(latest?.status || '').toLowerCase();
-      if (finalStatus !== 'completed' && finalStatus !== 'succeeded' && finalStatus !== 'done') {
-        throw new Error('Video generation timed out before completion.');
-      }
-
-      // Download generated MP4 and SRT per language
-      const result = latest.result || {};
-      const resultLangs = result.languages || result.outputs || {};
-      const videosMap = {};
-      const baseVideosDir = getCourseVideosDir(courseId);
-
-      const langsToFetch = Object.keys(resultLangs).length > 0 ? Object.keys(resultLangs) : languages;
-      for (const lang of langsToFetch) {
-        const langEntry = resultLangs[lang] || {};
-        const mp4Name = langEntry.video_filename || langEntry.mp4_filename || 'lesson.mp4';
-        const srtName = langEntry.subtitle_filename || langEntry.srt_filename || `${lang}.srt`;
-        const langDir = path.join(baseVideosDir, lang);
-
-        const mp4Path = path.join(langDir, mp4Name);
-        await downloadOutputFile(jobId, lang, mp4Name, mp4Path);
-
-        let hasSrt = false;
-        try {
-          const srtPath = path.join(langDir, srtName);
-          await downloadOutputFile(jobId, lang, srtName, srtPath);
-          const srtRaw = fs.readFileSync(srtPath, 'utf-8');
-          fs.writeFileSync(path.join(langDir, `${lang}.vtt`), srtToVtt(srtRaw), 'utf-8');
-          hasSrt = true;
-        } catch (srtErr) {
-          console.warn(`[VideoGen] Subtitle download notice (${courseId}/${lang}):`, srtErr.message);
-        }
-
-        videosMap[lang] = {
-          language: lang,
-          mp4Url: `/api/v1/courses/${courseId}/videos/${lang}/${mp4Name}`,
-          srtUrl: hasSrt ? `/api/v1/courses/${courseId}/videos/${lang}/${srtName}` : null,
-          vttUrl: hasSrt ? `/api/v1/courses/${courseId}/videos/${lang}/${lang}.vtt` : null,
-          filename: mp4Name,
-          durationSeconds: langEntry.duration_seconds || langEntry.duration || null,
-        };
-      }
-
-      const finalState = await updateCourseVideoState(targetPrisma, courseId, {
-        status: 'COMPLETED',
-        progress: 100,
-        error: null,
-        videos: videosMap,
-        completedAt: new Date().toISOString(),
-      });
-
-      // Clean up stateless gateway job after downloading outputs locally
-      deleteJob(jobId).catch((delErr) => {
-        console.warn(`[VideoGen] Gateway cleanup notice (${jobId}):`, delErr.message);
-      });
-
-      return finalState;
-    } catch (err) {
-      const detailedError =
-        err?.response?.data?.detail ||
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        (typeof err?.response?.data === 'string' ? err.response.data : null) ||
-        err.message ||
-        'Video generation failed.';
-      console.error(`[VideoGen] Failed for course ${courseId}:`, detailedError);
-      await updateCourseVideoState(targetPrisma, courseId, {
-        status: 'FAILED',
-        error: String(detailedError),
-      }).catch(() => {});
-      throw err;
-    } finally {
-      ACTIVE_POLLS.delete(courseId);
-    }
-  })();
-
-  ACTIVE_POLLS.set(courseId, runPromise);
-  return runPromise;
-}
-
 // ---------------------------------------------------------------------------
 // Lesson videos: one MP4 per lesson per language, built from the lesson's beats, so each
 // video is exactly as long as that lesson's narration.
@@ -393,9 +323,11 @@ const normalizeText = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}
 
 /** Turn lecture beats into video scenes: the narration ends with the beat's check question. */
 export function beatsToScenes(beats = []) {
+  const { sceneMinSec, sceneMaxSec, sceneDefaultSec } = aiConfig.video;
   return (beats || [])
-    .filter((b) => String(b?.spoken_narration || '').trim())
-    .map((b, i) => {
+    .map((b, beatIndex) => ({ b, beatIndex }))
+    .filter(({ b }) => String(b?.spoken_narration || '').trim())
+    .map(({ b, beatIndex }, i) => {
       const question = String(b.check_question || '').trim();
       let narration = String(b.spoken_narration || '').trim();
       if (question && !normalizeText(narration).endsWith(normalizeText(question))) {
@@ -407,28 +339,64 @@ export function beatsToScenes(beats = []) {
         lessonTitle: String(b.topic_heading || `Part ${i + 1}`).trim(),
         headline: String(slide.headline || b.topic_heading || '').trim(),
         bullets: (Array.isArray(slide.bullets) ? slide.bullets : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 4),
+        tip: String(slide.callout_tip || '').trim(),
         narration,
+        // Asked again on screen when the part ends; beatIndex ties the part back to its beat even
+        // when a beat without narration was skipped.
+        checkQuestion: question,
+        beatIndex,
         slideNumber: 1,
         visualType: 'slide',
-        durationTarget: Math.max(10, Math.min(120, Math.round(Number(b.duration_estimate_sec) || 40))),
+        durationTarget: Math.max(sceneMinSec, Math.min(sceneMaxSec, Math.round(Number(b.duration_estimate_sec) || sceneDefaultSec))),
       };
     });
 }
 
+/**
+ * Poll a job until it finishes. Time spent waiting in the engine's queue (behind other courses'
+ * lessons: the worker renders one job at a time) is bounded by queueTimeoutMs and does not count
+ * towards the stall or run timeouts, which start when the job begins running.
+ */
 async function waitForJob(jobId, { onProgress, isCancelled } = {}) {
-  const deadline = Date.now() + aiConfig.video.jobTimeoutMs;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 5000));
+  const queuedSince = Date.now();
+  let runningSince = null;
+  let lastState = '';
+  let lastChange = Date.now();
+  for (;;) {
+    await sleep(aiConfig.video.pollIntervalMs);
     if (isCancelled?.()) return null;
-    const latest = await getJobStatus(jobId);
+    // Status reads get a few more retries than submits: losing a running job is costlier.
+    const latest = await withEngineRetry(() => getJobStatus(jobId), {
+      attempts: aiConfig.video.retryAttempts + 3,
+      label: `status of job ${jobId}`,
+    });
     const st = String(latest.status || '').toLowerCase();
+    if (st === 'queued') {
+      if (Date.now() - queuedSince > aiConfig.video.queueTimeoutMs) {
+        deleteJob(jobId).catch(() => {});
+        throw new Error(`Video job waited in the engine queue for over ${Math.round(aiConfig.video.queueTimeoutMs / 60000)} min and was cancelled`);
+      }
+      await onProgress?.(st, typeof latest.progress === 'number' ? latest.progress : null);
+      continue;
+    }
+    if (runningSince == null) { runningSince = Date.now(); lastChange = runningSince; }
+    if (Date.now() - runningSince > aiConfig.video.jobTimeoutMs) {
+      deleteJob(jobId).catch(() => {});
+      throw new Error('Video generation timed out before completion.');
+    }
+    // A job nobody is running (engine worker restarted mid-job) keeps its last status forever.
+    const state = `${st}|${latest.progress ?? ''}`;
+    if (state !== lastState) { lastState = state; lastChange = Date.now(); }
+    if (!JOB_DONE.has(st) && Date.now() - lastChange > aiConfig.video.jobStallMs) {
+      deleteJob(jobId).catch(() => {});
+      throw new Error(`Video job made no progress for ${Math.round(aiConfig.video.jobStallMs / 60000)} min (stuck at "${st}") and was cancelled`);
+    }
     await onProgress?.(st, typeof latest.progress === 'number' ? latest.progress : null);
-    if (st === 'completed' || st === 'succeeded' || st === 'done') return latest;
-    if (st === 'failed' || st === 'error' || st === 'cancelled') {
+    if (JOB_DONE.has(st)) return latest;
+    if (JOB_FAILED.has(st)) {
       throw new Error(latest.error || `Video generation job ${st}`);
     }
   }
-  throw new Error('Video generation timed out before completion.');
 }
 
 /**
@@ -442,14 +410,33 @@ export async function generateAndSyncLessonVideos({
   lessons = [],
   languages = aiConfig.video.languages,
   layout = aiConfig.video.layout,
-  voiceGender = 'female',
+  voiceGender = aiConfig.video.voiceGender,
 }) {
   const key = String(courseId);
   if (ACTIVE_POLLS.has(key)) return ACTIVE_POLLS.get(key);
-  CANCELLED_COURSES.delete(key);
-  const isCancelled = () => CANCELLED_COURSES.has(key);
+  const runToken = Symbol(key);
+  RUN_TOKENS.set(key, runToken);
+  const isCancelled = () => RUN_TOKENS.get(key) !== runToken;
 
   const runPromise = (async () => {
+    // Only languages the engine can make: one unknown code would fail every lesson's job.
+    const supported = await getSupportedLanguages();
+    const skipped = languages.filter((l) => !supported.includes(String(l).toLowerCase()));
+    languages = languages.filter((l) => supported.includes(String(l).toLowerCase()));
+    if (skipped.length) console.warn(`[VideoGen] Skipping languages the video engine does not support: ${skipped.join(', ')}`);
+    if (!languages.length) {
+      await updateCourseVideoState(targetPrisma, courseId, { status: 'FAILED', error: `No supported video language in: ${skipped.join(', ')}` });
+      return null;
+    }
+    // A job left on the engine by an interrupted run (backend restart) would still render for
+    // minutes and hold up the queue: cancel it before starting.
+    try {
+      const prev = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
+      const prevCurr = typeof prev?.curriculum === 'string' ? JSON.parse(prev.curriculum) : (prev?.curriculum || {});
+      const staleJobId = prevCurr.videoGeneration?.currentJobId;
+      if (staleJobId) await deleteJob(staleJobId).catch(() => {});
+      if (!prev) return null; // course deleted meanwhile
+    } catch (_) {}
     const total = Math.max(1, lessons.length);
     const failures = [];
     let done = 0;
@@ -478,8 +465,19 @@ export async function generateAndSyncLessonVideos({
         const scenes = beatsToScenes(beats || []);
         if (!scenes.length) throw new Error('No lecture beats for this lesson');
 
-        const job = await createVideoJob({ title: lesson.title, scenes, languages, layout, voiceGender });
+        // The narration also goes as text, for engines that require a text input next to the scenes.
+        const job = await withEngineRetry(() => createVideoJob({
+          title: lesson.title,
+          text: scenes.map((sc) => sc.narration).join('\n\n'),
+          scenes,
+          languages,
+          layout,
+          voiceGender,
+        }), { label: `video job for lesson ${lesson.id}`, retryable: isUndeliveredEngineError });
         const jobId = job.job_id;
+        ACTIVE_ENGINE_JOBS.set(key, jobId);
+        await updateCourseVideoState(targetPrisma, courseId, { currentJobId: jobId });
+        if (isCancelled()) { deleteJob(jobId).catch(() => {}); return null; }
         const latest = await waitForJob(jobId, {
           isCancelled,
           onProgress: (st, prog) => updateCourseVideoState(targetPrisma, courseId, {
@@ -488,7 +486,8 @@ export async function generateAndSyncLessonVideos({
             progress: Math.round(((done + (prog || 0) / 100) / total) * 100),
           }),
         });
-        if (!latest) return null;
+        if (!latest) { deleteJob(jobId).catch(() => {}); return null; }
+        ACTIVE_ENGINE_JOBS.delete(key);
 
         const resultLangs = latest.result?.outputs || {};
         const newOutputs = [];
@@ -504,7 +503,6 @@ export async function generateAndSyncLessonVideos({
           } catch (srtErr) {
             console.warn(`[VideoGen] Subtitle download notice (${lessonLabel}/${lang}):`, srtErr.message);
           }
-          const questions = (beats || []).map((b) => String(b?.check_question || '').trim());
           newOutputs.push({
             id: `${courseId}__${lang}__${lesson.id}`,
             lessonId: lesson.id,
@@ -513,12 +511,18 @@ export async function generateAndSyncLessonVideos({
             durationSec: entry.duration_sec || null,
             hasSubtitles,
             // Scene i of the video = beat i of the lesson; the player pauses at its end for the check question.
-            scenes: (entry.scenes || []).map((sc, i) => ({
-              beatIndex: i,
-              start: sc.start_sec,
-              end: sc.end_sec,
-              checkQuestion: lang === 'en' ? (questions[i] || '') : '',
-            })),
+            // Part i of the video = scene i sent (beats without narration were skipped).
+            scenes: (entry.scenes || []).map((sc, i) => {
+              const sent = scenes[i] || {};
+              return {
+                beatIndex: sent.beatIndex ?? i,
+                // Title and question in the video's language (older engines: the base-language ones).
+                title: String(sc.title || sent.headline || sent.lessonTitle || '').trim(),
+                start: sc.start_sec,
+                end: sc.end_sec,
+                checkQuestion: String(sc.question || (lang === aiConfig.lecture.baseLanguage ? sent.checkQuestion : '') || '').trim(),
+              };
+            }),
             isPublished: true,
             createdAt: new Date().toISOString(),
           });
@@ -538,6 +542,10 @@ export async function generateAndSyncLessonVideos({
         });
         console.log(`[VideoGen] Lesson video ready: ${lessonLabel} (${newOutputs.map((o) => o.languageCode).join(', ')})`);
       } catch (err) {
+        if (isCancelled()) return null;
+        // The course was deleted while this lesson rendered: stop instead of starting the next lessons.
+        const stillThere = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { id: true } }).catch(() => null);
+        if (!stillThere) return null;
         done += 1;
         const reason = err?.response?.data?.detail || err?.response?.data?.error || err.message;
         failures.push({ lessonId: lesson.id, title: lesson.title, error: String(reason).slice(0, 300) });
@@ -548,6 +556,7 @@ export async function generateAndSyncLessonVideos({
 
     const allFailed = failures.length === lessons.length && lessons.length > 0;
     return updateCourseVideoState(targetPrisma, courseId, {
+      currentJobId: null,
       status: allFailed ? 'FAILED' : 'COMPLETED',
       progress: 100,
       currentLessonId: null,
@@ -556,22 +565,28 @@ export async function generateAndSyncLessonVideos({
       failedLessons: failures,
       completedAt: new Date().toISOString(),
     });
-  })().finally(() => ACTIVE_POLLS.delete(key));
+  })().finally(() => {
+    if (RUN_TOKENS.get(key) === runToken) {
+      ACTIVE_POLLS.delete(key);
+      RUN_TOKENS.delete(key);
+      ACTIVE_ENGINE_JOBS.delete(key);
+    }
+  });
 
   ACTIVE_POLLS.set(key, runPromise);
   return runPromise;
 }
 
 export default {
+  isCourseVideoRunning,
+  describeVideoGeneration,
+  updateCourseVideoState,
   checkHealth,
   getSupportedLanguages,
-  getAvatars,
-  resolveEffectiveLayout,
   createVideoJob,
   getJobStatus,
   downloadOutputFile,
   deleteJob,
-  generateAndSyncCourseVideos,
   generateAndSyncLessonVideos,
   getLessonVideoDir,
   beatsToScenes,

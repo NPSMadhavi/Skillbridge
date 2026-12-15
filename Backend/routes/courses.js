@@ -13,7 +13,7 @@ import translationService from '../services/translationService.js';
 import interactiveCourseService from '../services/interactiveCourseService.js';
 import documentExtractor from '../services/documentExtractor.js';
 import { validateDocumentFile, submitDocumentJob, pollDocumentJobResult } from '../services/ubuntuDocumentClient.js';
-import videoGenerationService from '../services/videoGenerationService.js';
+import videoGenerationService, { VIDEO_TERMINAL_STATUSES } from '../services/videoGenerationService.js';
 import tenantService from '../services/tenantService.js';
 import { authenticateToken, optionalAuthenticateToken, requireRole } from '../middleware/auth.js';
 import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
@@ -495,16 +495,19 @@ async function processCourseDocumentInBackground({
 }
 
 // Lesson videos are narrated with the company's ARIA voice gender, like the course player.
+// Companies without a setting get VIDEO_VOICE_GENDER.
 async function resolveCompanyVoiceGender(tenantCode) {
-  if (!tenantCode) return 'female';
+  const fallback = aiConfig.video.voiceGender;
+  if (!tenantCode) return fallback;
   try {
     const company = await masterPrisma.company.findFirst({
       where: { OR: [{ slug: tenantCode }, { id: tenantCode }] },
       select: { aiVoiceGender: true },
     });
-    return String(company?.aiVoiceGender || '').toUpperCase() === 'MALE' ? 'male' : 'female';
+    const gender = String(company?.aiVoiceGender || '').toLowerCase();
+    return gender === 'male' || gender === 'female' ? gender : fallback;
   } catch {
-    return 'female';
+    return fallback;
   }
 }
 
@@ -513,8 +516,9 @@ async function resolveCompanyVoiceGender(tenantCode) {
  * through the same code path the course player uses (explainLessonHandler).
  */
 async function ensureLessonBeats(targetPrisma, courseId, lesson) {
-  const stored = lesson?.lectureBeats?.en;
-  if (lesson?.lectureStyles?.en === aiConfig.lecture.style && Array.isArray(stored) && stored.length) return stored;
+  const lang = aiConfig.lecture.baseLanguage;
+  const stored = lesson?.lectureBeats?.[lang];
+  if (lesson?.lectureStyles?.[lang] === aiConfig.lecture.style && Array.isArray(stored) && stored.length) return stored;
   let statusCode = 200;
   let body = null;
   const res = {
@@ -524,7 +528,7 @@ async function ensureLessonBeats(targetPrisma, courseId, lesson) {
   };
   await explainLessonHandler({
     params: { id: String(courseId), lessonId: String(lesson.id) },
-    body: { lessonTitle: lesson.title, language: 'en' },
+    body: { lessonTitle: lesson.title, language: lang },
     prisma: targetPrisma,
     user: null,
   }, res);
@@ -536,14 +540,25 @@ async function ensureLessonBeats(targetPrisma, courseId, lesson) {
  * Background: one video per lesson, built from the lesson's beats, so each video lasts exactly as
  * long as that lesson's narration. Lessons are rendered one after another.
  */
-export async function generateLessonVideosForCourse({ targetPrisma, courseId, languages = aiConfig.video.languages, layout = aiConfig.video.layout, lessonIds = null, tenantCode = null }) {
+export async function generateLessonVideosForCourse({ targetPrisma, courseId, languages = aiConfig.video.languages, layout = aiConfig.video.layout, lessonIds = null, tenantCode = null, resume = false }) {
   const voiceGender = await resolveCompanyVoiceGender(tenantCode);
   const record = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
   const curr = typeof record?.curriculum === 'string' ? JSON.parse(record.curriculum) : (record?.curriculum || {});
   const allLessons = Array.isArray(curr.lessons) ? curr.lessons : [];
-  const wanted = Array.isArray(lessonIds) && lessonIds.length
+  let wanted = Array.isArray(lessonIds) && lessonIds.length
     ? allLessons.filter((l) => lessonIds.map(String).includes(String(l.id)))
     : allLessons;
+  if (resume) {
+    // Continue an interrupted run: skip lessons that already have a video in every language.
+    const outputs = Array.isArray(curr.videoGeneration?.outputs) ? curr.videoGeneration.outputs : [];
+    const hasVideo = (lessonId, lang) => outputs.some((o) =>
+      String(o.lessonId) === String(lessonId) && String(o.languageCode || o.language).toLowerCase() === lang);
+    wanted = wanted.filter((l) => !languages.every((lang) => hasVideo(l.id, String(lang).toLowerCase())));
+    if (!wanted.length && allLessons.length) {
+      await videoGenerationService.updateCourseVideoState(targetPrisma, courseId, { status: 'COMPLETED', progress: 100, currentLessonId: null, currentLessonTitle: null });
+      return null;
+    }
+  }
   const lessons = wanted.map((lesson) => ({
     id: lesson.id,
     title: lesson.title,
@@ -558,6 +573,49 @@ export async function generateLessonVideosForCourse({ targetPrisma, courseId, la
   }));
   if (!lessons.length) throw new Error('This course has no lessons to make videos for.');
   return videoGenerationService.generateAndSyncLessonVideos({ targetPrisma, courseId, lessons, languages, layout, voiceGender });
+}
+
+/**
+ * Video generation runs inside this backend process, so a restart (nodemon reload, deploy,
+ * Passenger recycle) kills it and leaves the course stuck at QUEUED/PROCESSING forever.
+ * On startup, find those runs in every tenant database and continue them, skipping lessons
+ * that already have their videos.
+ */
+export async function resumeInterruptedCourseVideos() {
+  let companies = [];
+  try {
+    companies = (await tenantService.listCompanies()).filter((c) => String(c.status || 'ACTIVE').toUpperCase() === 'ACTIVE');
+  } catch (err) {
+    console.warn('[VideoGen] Resume: could not list companies:', err.message);
+  }
+  const codes = [...new Set(['default', ...companies.map((c) => String(c.code || '').toLowerCase()).filter(Boolean)])];
+  for (const code of codes) {
+    let db;
+    try { db = await tenantService.getTenantClient(code); } catch { continue; }
+    let rows = [];
+    try {
+      rows = await db.$queryRaw`
+        SELECT id, curriculum->'videoGeneration'->>'status' AS status,
+               curriculum->'videoGeneration'->'languages' AS languages
+        FROM "Course"
+        WHERE curriculum->'videoGeneration'->>'status' IS NOT NULL`;
+    } catch (err) {
+      console.warn(`[VideoGen] Resume: could not scan tenant ${code}:`, err.message);
+      continue;
+    }
+    for (const row of rows) {
+      const status = String(row.status || '').toUpperCase();
+      if (VIDEO_TERMINAL_STATUSES.includes(status) || videoGenerationService.isCourseVideoRunning(row.id)) continue;
+      const languages = Array.isArray(row.languages) && row.languages.length ? row.languages : aiConfig.video.languages;
+      console.log(`[VideoGen] Resuming interrupted video run for course ${row.id} (tenant ${code}, was ${status})`);
+      try {
+        await generateLessonVideosForCourse({ targetPrisma: db, courseId: row.id, languages, tenantCode: code === 'default' ? null : code, resume: true });
+      } catch (err) {
+        console.warn(`[VideoGen] Resume failed for course ${row.id}:`, err.message);
+        await videoGenerationService.updateCourseVideoState(db, row.id, { status: 'FAILED', error: `Video generation was interrupted: ${err.message}` }).catch(() => {});
+      }
+    }
+  }
 }
 
 function triggerBackgroundCourseVideoGeneration({ targetPrisma, courseId, tenantCode }) {
@@ -714,7 +772,7 @@ router.get('/:id/processing-status', authenticateToken, async (req, res) => {
 });
 
 // ============================================================================
-// MULTILINGUAL AI AVATAR VIDEO GENERATION & PLAYBACK ROUTES
+// MULTILINGUAL LESSON VIDEO GENERATION & PLAYBACK ROUTES
 // ============================================================================
 
 router.get('/video-generation/health', authenticateToken, async (req, res) => {
@@ -729,15 +787,15 @@ router.get('/video-generation/health', authenticateToken, async (req, res) => {
   }
 });
 
+// Everything the admin and player screens need about video generation, from config + the engine.
 router.get('/video-generation/options', authenticateToken, async (req, res) => {
-  const [languages, avatars] = await Promise.all([
-    videoGenerationService.getSupportedLanguages(),
-    videoGenerationService.getAvatars(),
-  ]);
+  const supported = await videoGenerationService.getSupportedLanguages();
+  const defaults = aiConfig.video.languages.filter((l) => supported.includes(l));
   return res.json({
-    languages,
-    avatars,
-    layouts: ['avatar_with_slides', 'pip', 'fullscreen_avatar', 'slides_with_audio'],
+    languages: supported,
+    defaultLanguages: defaults.length ? defaults : supported,
+    layout: aiConfig.video.layout,
+    adminRefreshMs: aiConfig.video.adminRefreshMs,
   });
 });
 
@@ -753,6 +811,9 @@ router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), a
     const requested = Array.isArray(req.body?.languages) ? req.body.languages.map((l) => String(l).toLowerCase()) : [];
     const languages = requested.length ? requested : aiConfig.video.languages;
     const lessonIds = Array.isArray(req.body?.lessonIds) ? req.body.lessonIds : null;
+    const prevCurr = typeof course.curriculum === 'string' ? JSON.parse(course.curriculum) : (course.curriculum || {});
+    // After a finished run, Generate means "regenerate everything"; otherwise continue where it stopped.
+    const resume = String(prevCurr.videoGeneration?.status || '').toUpperCase() !== 'COMPLETED';
     // One video per lesson: slides + ARIA's voice + subtitles (no avatar engine on the server).
     const layout = aiConfig.video.layout;
 
@@ -765,7 +826,7 @@ router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), a
     });
 
     setImmediate(() => {
-      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, layout, lessonIds, tenantCode: req.tenantCode })
+      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, layout, lessonIds, tenantCode: req.tenantCode, resume })
         .catch((err) => console.warn(`[VideoGen] Manual trigger failed for ${course.id}:`, err.message));
     });
   } catch (err) {
@@ -785,7 +846,10 @@ router.get('/:id/videos/status', optionalAuthenticateToken, async (req, res) => 
 
     return res.json({
       courseId: course.id,
-      videoGeneration: curr.videoGeneration || { status: 'NOT_STARTED', progress: 0, videos: {} },
+      videoGeneration: videoGenerationService.describeVideoGeneration(
+        course.id,
+        curr.videoGeneration || { status: 'NOT_STARTED', progress: 0, videos: {} },
+      ),
     });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to load video generation status.' });
@@ -858,7 +922,7 @@ router.delete('/:id/videos', authenticateToken, requireRole(['ADMIN']), async (r
     const curr = typeof course.curriculum === 'string'
       ? JSON.parse(course.curriculum)
       : (course.curriculum || {});
-    videoGenerationService.cancelCoursePoll(course.id);
+    videoGenerationService.cancelCoursePoll(course.id, { engineJobId: curr.videoGeneration?.currentJobId });
     const jobId = curr.videoGeneration?.jobId;
     if (jobId) {
       videoGenerationService.deleteJob(jobId).catch(() => {});
@@ -2484,7 +2548,8 @@ router.post('/:id/lessons/:lessonId/check-answer', optionalAuthenticateToken, as
       const curr = typeof course?.curriculum === 'string' ? JSON.parse(course.curriculum) : (course?.curriculum || {});
       const lesson = (curr.lessons || []).find((l) => String(l.id) === String(req.params.lessonId));
       lessonTitle = lesson?.title || '';
-      const beats = lesson?.lectureBeats?.[targetLangInfo.code];
+      // A language that only has a video has no lecture of its own: ground in the base-language one.
+      const beats = lesson?.lectureBeats?.[targetLangInfo.code] || lesson?.lectureBeats?.[aiConfig.lecture.baseLanguage];
       const stored = Array.isArray(beats) ? beats[Number(beatIndex)] : null;
       if (stored?.spoken_narration) narration = stored.spoken_narration;
     } catch (_) { /* the browser-sent narration is still enough to answer */ }
@@ -2676,8 +2741,9 @@ async function explainLessonHandler(req, res) {
 
     // An English lecture in the current style is a good source for other languages; an older-style
     // lecture is not, so regeneration then starts from the document chunks.
-    const storedScript = matchingLesson?.lectureStyles?.en === aiConfig.lecture.style
-      ? (matchingLesson?.explanations?.en || matchingLesson?.explanation)
+    const baseLang = aiConfig.lecture.baseLanguage;
+    const storedScript = matchingLesson?.lectureStyles?.[baseLang] === aiConfig.lecture.style
+      ? (matchingLesson?.explanations?.[baseLang] || matchingLesson?.explanation)
       : null;
     const hasCleanStored = typeof storedScript === 'string' && storedScript.trim().length > 50 && !isRawSlideBulletNoise(storedScript);
     let chunks = [];
@@ -3697,6 +3763,15 @@ router.delete('/:id', authenticateToken, requireRole(['ADMIN']), async (req, res
     console.log(`[Courses] Admin deleting course ID: ${courseId}`);
 
     const targetPrisma = req.prisma || prisma;
+
+    // Stop its lesson video run first, so it does not keep sending lessons to the video engine.
+    try {
+      const existing = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
+      const existingCurr = typeof existing?.curriculum === 'string' ? JSON.parse(existing.curriculum) : (existing?.curriculum || {});
+      videoGenerationService.cancelCoursePoll(courseId, { engineJobId: existingCurr.videoGeneration?.currentJobId });
+    } catch (_) {
+      videoGenerationService.cancelCoursePoll(courseId);
+    }
 
     // Helper to safely clean up all relations and the course record from a Prisma client
     const purgeCourse = async (client) => {

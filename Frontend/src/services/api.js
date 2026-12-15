@@ -1205,11 +1205,8 @@ export const api = {
       headers: getHeaders(false),
     });
     if (!res.ok) {
-      return {
-        languages: ['en', 'te', 'ta', 'bn', 'hi'],
-        avatars: ['female_teacher_01', 'male_teacher_01'],
-        layouts: ['avatar_with_slides', 'pip', 'fullscreen_avatar', 'slides_with_audio'],
-      };
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to load video generation options.');
     }
     return res.json();
   },
