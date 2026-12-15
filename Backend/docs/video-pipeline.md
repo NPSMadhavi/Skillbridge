@@ -109,11 +109,21 @@ Add any new settings from `Backend/.env.production.example` to the Plesk environ
 
 ```bash
 cd /opt/ai-platform && git pull
-engines/video-renderer/.venv/bin/python -m pytest -q engines/video-renderer/tests    # includes a real FFmpeg render
-cd engines/video-generation && .venv/bin/python -m pytest -q && cd -
+
+# Renderer tests use unittest (no install); they include a real FFmpeg render.
+cd engines/video-renderer && .venv/bin/python -m unittest discover -s tests -v && cd -
+
+# The service venvs have no pytest: put it in a throwaway folder instead of the venv.
+cd engines/video-generation
+.venv/bin/python -m pip install -q --target /tmp/vg-pytest pytest
+PYTHONPATH=/tmp/vg-pytest .venv/bin/python -m pytest -q -p no:cacheprovider tests
+rm -rf /tmp/vg-pytest && cd -
+
 sudo systemctl restart video-renderer video-generation video-worker
 systemctl --no-pager status video-renderer video-generation video-worker | grep -E "●|Active"
-curl -s http://127.0.0.1:8097/health; echo; curl -s http://127.0.0.1:8098/health; echo
+sleep 5   # the services need a few seconds before they answer
+curl -s http://127.0.0.1:8097/health; echo   # expect "nvenc_available": true
+curl -s http://127.0.0.1:8098/health; echo   # expect "queue_available": true
 nvidia-smi --query-gpu=name,memory.used,memory.total,encoder.stats.sessionCount --format=csv
 ```
 
