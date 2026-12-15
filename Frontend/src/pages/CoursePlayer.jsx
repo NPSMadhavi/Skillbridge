@@ -7,7 +7,7 @@ import { cleanUnsupportedWords, cleanForSpeech as cleanSpeechUtil, stripSlidePla
 import { buildTeacherLectureSentences } from '../utils/teacherNarrator'
 import { getStudentUser } from '../utils/authSession'
 import LipSyncAvatar from '../components/avatar/LipSyncAvatar'
-import LiveClassStage, { VideoCheckOverlay } from '../components/player/LiveClassStage'
+import { VideoCheckOverlay } from '../components/player/LiveClassStage'
 
 const CourseBookIcon = ({ className = "h-5 w-5" }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -895,6 +895,7 @@ const CoursePlayer = ({
   const lastProcessedTextRef = useRef('')
   const lastProcessedTimeRef = useRef(0)
   const chatEndRef = useRef(null)
+  const chatInputRef = useRef(null)
 
   useEffect(() => {
     chatMessagesRef.current = chatMessages
@@ -2276,165 +2277,13 @@ const CoursePlayer = ({
     [course, activeLessonId],
   )
 
+  // Lessons are taught only by their generated video: no narrated script is fetched or spoken.
   useEffect(() => {
-    if (course && activeLesson) {
-      isManuallyPausedRef.current = false;
-      autoplayAttemptedRef.current = false;
-      const request = ++explanationRequest.current;
-      setExplanationError(false);
-      const langCode = selectedLanguageCode || 'en';
-      const cacheKey = `${course.id}_${activeLesson.id}_${langCode}`;
-
-      setIsAriaSpeaking(false);
-      isAriaSpeakingRef.current = false;
-      try { window.speechSynthesis.cancel(); } catch (e) { }
-
-      // Restore saved playback for this lesson if previously stopped
-      const savedPb = getSavedPlayback(activeLesson.id);
-      const isDone = isLessonDone(activeLesson.id);
-      const restoredSentence = (savedPb && typeof savedPb.sentenceIdx === 'number' && !isDone) ? savedPb.sentenceIdx : 0;
-      const restoredElapsed = (savedPb && typeof savedPb.elapsedSeconds === 'number' && !isDone) ? savedPb.elapsedSeconds : 0;
-
-      setElapsedSeconds(restoredElapsed);
-      elapsedSecondsRef.current = restoredElapsed;
-      setCurrentSentenceIdx(restoredSentence);
-      currentSentenceIdxRef.current = restoredSentence;
-
-      // 1. Check in-memory instant client cache
-      const memoryCached = lessonExplanationClientCache.get(cacheKey);
-
-      // 2. Check if already present on activeLesson from course payload (ONLY if AI-taught, never raw slide bullets)
-      // Beats stored with the lesson for this language (live animated class). A lesson saved
-      // before beats existed has no lectureStyles entry: fetch it so the server upgrades it once.
-      const storedBeats = Array.isArray(activeLesson.lectureBeats?.[langCode]) && activeLesson.lectureBeats[langCode].length > 0
-        ? activeLesson.lectureBeats[langCode]
-        : null;
-      const storedStyleKnown = Boolean(activeLesson.lectureStyles?.[langCode]);
-      const propCached = activeLesson.isAiTaught === true && storedStyleKnown
-        ? (activeLesson.explanations?.[langCode] || (langCode === 'en' ? activeLesson.explanation : null))
-        : null;
-
-      const candidateScript = memoryCached || (typeof propCached === 'string' && propCached.length > 30 ? propCached : null);
-      const immediateScript = (candidateScript && textMatchesLanguage(candidateScript, langCode))
-        ? candidateScript
-        : null;
-      if (memoryCached && !immediateScript) {
-        lessonExplanationClientCache.delete(cacheKey);
-      }
-
-      const applyLogicalPosition = (scriptText) => {
-        const pending = pendingLangRatioRef.current;
-        if (pending && String(pending.lessonId) === String(activeLesson.id)) {
-          const newSents = String(scriptText || '').split(/[\r\n]+|(?<=[.!?।。！？])\s+/).filter(s => s.trim().length > 2);
-          const mappedIdx = newSents.length > 0 ? Math.min(newSents.length - 1, Math.round(pending.ratio * newSents.length)) : 0;
-          setCurrentSentenceIdx(mappedIdx);
-          currentSentenceIdxRef.current = mappedIdx;
-          setElapsedSeconds(pending.elapsed || 0);
-          elapsedSecondsRef.current = pending.elapsed || 0;
-          pendingLangRatioRef.current = null;
-        }
-      };
-
-      if (immediateScript) {
-        setLectureBeats(memoryCached ? (lessonBeatsClientCache.get(cacheKey) || null) : storedBeats);
-        setExplanation(immediateScript);
-        applyLogicalPosition(immediateScript);
-        setLessonVisuals(activeLesson.visuals || []);
-        setLoadingExplanation(false);
-        setPipelineState('READY');
-        return;
-      }
-
-      // 3. Fallback: Fetch from backend (ChunkTranslation cache before on-demand chunk translation)
-      const isLangSwitch = Boolean(pendingLangRatioRef.current && String(pendingLangRatioRef.current.lessonId) === String(activeLesson.id));
-      setLoadingExplanation(!isLangSwitch);
-      if (!isLangSwitch) {
-        setPipelineState('PREPARING');
-        setExplanation('');
-        setLectureBeats(null);
-      }
-      setLessonVisuals(activeLesson.visuals || []);
-
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 90000);
-      const requestLang = langCode;
-      let autoRetryTimer = null;
-
-      const fetchWithAutoRetry = (attempt = 0) => {
-        api.getLessonExplanation(course.id, activeLesson.id, activeLesson.title, requestLang, controller.signal)
-          .then(res => {
-            if (!isMountedRef.current || explanationRequest.current !== request) return;
-            const script = res.explanation || res.spoken_explanation || '';
-            if (requestLang !== 'en' && !textMatchesLanguage(script, requestLang)) {
-              if (attempt < 2) {
-                autoRetryTimer = setTimeout(() => fetchWithAutoRetry(attempt + 1), 1500);
-                return;
-              }
-              console.warn('[CoursePlayer] Refusing untranslated script for non-English language:', requestLang);
-              setExplanationError(true);
-            } else if (script) {
-              setExplanationError(false);
-              const beats = Array.isArray(res.beats) && res.beats.length > 0 ? res.beats : null;
-              lessonExplanationClientCache.set(cacheKey, script);
-              lessonBeatsClientCache.set(cacheKey, beats);
-              setLectureBeats(beats);
-              setExplanation(script);
-              applyLogicalPosition(script);
-            }
-            if (res.page_or_slide_number && res.page_or_slide_number !== currentPageNum) {
-              setCurrentPageNum(res.page_or_slide_number);
-            }
-            setTutorGuidance({
-              keyPoints: res.key_points || [],
-              safetyWarnings: res.safety_warnings || [],
-              transition: res.suggested_next_transition || ''
-            });
-            setLessonVisuals(res.visuals || activeLesson.visuals || []);
-            setLoadingExplanation(false);
-            setPipelineState('READY');
-          })
-          .catch((err) => {
-            const isAborted = err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || err?.name === 'AbortError';
-            if (!isMountedRef.current || explanationRequest.current !== request || (isAborted && controller.signal.aborted)) return;
-
-            // Automatically retry transient 429/503/network errors silently without forcing user to click Retry
-            if (attempt < 3 && (!err?.status || err.status === 429 || err.status === 503 || err.status >= 500)) {
-              const delayMs = err?.retryAfter ? Math.min(6000, err.retryAfter * 1000) : (1500 * (attempt + 1));
-              autoRetryTimer = setTimeout(() => {
-                if (isMountedRef.current && explanationRequest.current === request && !controller.signal.aborted) {
-                  fetchWithAutoRetry(attempt + 1);
-                }
-              }, delayMs);
-              return;
-            }
-
-            console.warn('[CoursePlayer] Could not fetch lesson explanation:', err?.message);
-            setExplanationError(true);
-            setLoadingExplanation(false);
-
-            const fallbackText = activeLesson?.isAiTaught === true
-              ? (requestLang === 'en'
-                ? (activeLesson?.explanations?.en || activeLesson?.explanation || '')
-                : (activeLesson?.explanations?.[requestLang] || ''))
-              : '';
-            if (fallbackText && fallbackText.length > 20 && (requestLang === 'en' || textMatchesLanguage(fallbackText, requestLang))) {
-              setLectureBeats(null);
-              setExplanation(fallbackText);
-              setPipelineState('READY');
-            }
-          });
-      };
-
-      fetchWithAutoRetry(0);
-      return () => {
-        clearTimeout(timeout);
-        if (autoRetryTimer) clearTimeout(autoRetryTimer);
-        if (explanationRequest.current === request) explanationRequest.current++;
-        controller.abort();
-      };
-
-    }
-  }, [course, activeLessonId, preferredLanguage, selectedLanguageCode, retryCount]);
+    if (!activeLesson?.id) return;
+    setElapsedSeconds(0);
+    elapsedSecondsRef.current = 0;
+    setLoadingExplanation(false);
+  }, [activeLesson?.id]);
 
   // Complete Unicode regex matching all emojis
   const EMOJI_REGEX = /[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]|[\u{1F000}-\u{1F02F}]|[\u{1F0A0}-\u{1F0FF}]|[\u{1F100}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]|[\u{1F900}-\u{1F9FF}]|[\u{1FA00}-\u{1FA6F}]|[\u{1FA70}-\u{1FAFF}]|[\u{2300}-\u{23FF}]|[\u{2B50}]|[\u{FE00}-\u{FE0F}]/gu
@@ -2502,6 +2351,7 @@ const CoursePlayer = ({
     if (!course?.id) return;
     let active = true;
     let timer = null;
+    let lastVg = null;
     const load = () => {
       api.getCourseVideos(course.id)
         .then((res) => {
@@ -2510,11 +2360,20 @@ const CoursePlayer = ({
             setPublishedVideos(res.videos);
           }
           const vg = res?.videoGeneration || null;
+          lastVg = vg;
           setVideoGenLive(vg);
           setVideoInfoCourseId(course.id);
-          if (vg?.active && vg.playerRefreshMs) timer = setTimeout(load, vg.playerRefreshMs);
+          // Videos still coming: check every playerRefreshMs, so a finished lesson video replaces
+          // the "Preparing" screen by itself. Otherwise check slowly, to notice a run the trainer
+          // starts while the learner is on the page.
+          if (vg?.playerRefreshMs) timer = setTimeout(load, vg.pending ? vg.playerRefreshMs : vg.playerRefreshMs * 3);
         })
-        .catch(() => { if (active) setVideoInfoCourseId(course.id); });
+        .catch(() => {
+          if (!active) return;
+          setVideoInfoCourseId(course.id);
+          // A failed check while videos were coming: try again instead of stopping for good.
+          if (lastVg?.pending && lastVg.playerRefreshMs) timer = setTimeout(load, lastVg.playerRefreshMs);
+        });
     };
     load();
     return () => { active = false; if (timer) clearTimeout(timer); };
@@ -2548,54 +2407,34 @@ const CoursePlayer = ({
     return null;
   }, [publishedVideos, activeLesson?.id, course?.lessons, courseVideosMap, selectedLanguageCode]);
   const hasAnyCourseVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
-  // A video made for this lesson is played; otherwise the live animated class teaches the lesson
-  // (a whole-course video is only used when the lesson has no beats).
   const lessonVideoReady = Boolean(activeLanguageVideo?.lessonId != null && String(activeLanguageVideo.lessonId) === String(activeLesson?.id));
-  // ONE teaching surface per lesson, decided in one place (first match wins):
-  //   video     - this lesson's generated video
-  //   loading   - the lesson-video list is not loaded yet: show a loader, start nothing
-  //   preparing - a video run is in progress and this lesson has not failed in it
-  //   live      - the live AI class (lecture beats), when no video exists or is being made
-  //   video     - a whole-course video, for a lesson with no lecture beats
-  //   slides    - the document slide viewer with narration (last fallback)
+  // Lessons are taught only by their generated video. What the player shows (first match wins):
+  //   video       - this lesson's generated video (or a whole-course video)
+  //   loading     - the lesson-video list is not loaded yet
+  //   preparing   - videos are still coming (run in progress, or about to resume after a
+  //                 backend restart) and this lesson has not failed in it
+  //   unavailable - no video yet and none being made (or this lesson's video failed)
   const videoInfoLoaded = Boolean(course?.id) && videoInfoCourseId === course.id;
   const lessonFailedInRun = (Array.isArray(videoGenLive?.failedLessons) ? videoGenLive.failedLessons : [])
     .some((f) => String(f?.lessonId) === String(activeLesson?.id));
   const wholeCourseVideo = hasAnyCourseVideo && activeLanguageVideo?.lessonId == null && activeLanguageVideo?.lessonNumber == null;
   const playerMode = lessonVideoReady ? 'video'
     : !videoInfoLoaded ? 'loading'
-    : (videoGenLive?.active && !lessonFailedInRun) ? 'preparing'
-    : liveClassActive ? 'live'
+    : ((videoGenLive?.pending ?? videoGenLive?.active) && !lessonFailedInRun) ? 'preparing'
     : wholeCourseVideo ? 'video'
-    : 'slides';
-  const videoModeActive = playerMode === 'video';
-  const showLiveClass = playerMode === 'live';
-  const lessonVideoPending = playerMode === 'preparing';
-  // No slide/lecture narration while the video, its preparing screen or the loader is shown.
-  const videoStageActive = playerMode === 'video' || playerMode === 'preparing' || playerMode === 'loading';
-  // The lesson video (or its preparing screen) is shown as one edge-to-edge 16:9 player.
-  const lessonVideoView = playerMode === 'video' || playerMode === 'preparing';
+    : 'unavailable';
 
-  // Leaving a narrated surface (live class / slides) for the video, its preparing screen or the
-  // loader: stop the lecture voice at once, so it never talks over the video. ARIA's own answer is
-  // left alone (it pauses the video itself and resumes it when done).
-  useEffect(() => {
-    if (playerMode === 'live' || playerMode === 'slides') return;
-    if (isAriaSpeakingRef.current || isAnsweringRef.current) return;
-    if (playingRef.current) {
-      playingRef.current = false;
-      setPlaying(false);
-    }
-    haltAllSkillBridgeAudio();
-  }, [playerMode]);
 
   // Switching lessons: nothing of the previous lesson may keep running (ARIA's answer, a pending
   // "resume the video" after it, a check question already asked, the lecture voice). The old
   // <video> unmounts by itself (it is keyed by its URL); the ref already points at the new one.
-  const previousLessonIdRef = useRef(activeLessonId)
+  // Changing the teaching language gets the same teardown (an ARIA answer still streaming in the
+  // old language must not be spoken over the new video).
+  const previousLessonIdRef = useRef(`${activeLessonId}|${selectedLanguageCode}`)
   useEffect(() => {
-    if (previousLessonIdRef.current === activeLessonId) return;
-    previousLessonIdRef.current = activeLessonId;
+    const key = `${activeLessonId}|${selectedLanguageCode}`;
+    if (previousLessonIdRef.current === key) return;
+    previousLessonIdRef.current = key;
     try { chatAbortControllerRef.current?.abort?.(); } catch (_) { /* already finished */ }
     chatAbortControllerRef.current = null;
     haltAllSkillBridgeAudio();
@@ -2608,52 +2447,12 @@ const CoursePlayer = ({
     const vm = voiceManagerRef.current;
     vm?.setLecturePlaying?.(false);
     if (vm && vm.state && vm.state !== TutorState.SLEEPING) vm.returnToSleep?.();
-  }, [activeLessonId]);
+    setChatLoading(false);
+  }, [activeLessonId, selectedLanguageCode]);
   const videoScenes = lessonVideoReady && Array.isArray(activeLanguageVideo?.scenes) ? activeLanguageVideo.scenes : [];
   const videoScenesRef = useRef([])
   videoScenesRef.current = videoScenes
 
-  // Autonomous AI Tutor: Automatically activate teaching ONLY when using slide narration (never when AI Video is active)
-  useEffect(() => {
-    const usingAiVideo = videoStageActive;
-    if (usingAiVideo) {
-      if (playing) {
-        playingRef.current = false;
-        setPlaying(false);
-      }
-      return;
-    }
-    if (!loadingExplanation && explanation && sentences.length > 0 && !isManuallyPausedRef.current && !autoplayAttemptedRef.current && !playing) {
-      autoplayAttemptedRef.current = true;
-      playingRef.current = true;
-      setPlaying(true);
-    }
-  }, [loadingExplanation, explanation, sentences.length, playing, videoStageActive])
-
-  // Pre-buffer first 3 sentences of the active slide into memory so playback starts instantaneously
-  useEffect(() => {
-    if (!sentences || sentences.length === 0) return;
-    const isMale = (aiVoiceConfig?.gender || '').toLowerCase() === 'male';
-    const effectiveGender = isMale ? 'MALE' : 'FEMALE';
-
-    for (let i = 0; i < Math.min(3, sentences.length); i++) {
-      const text = cleanForSpeech(sentences[i]);
-      if (text && !preloadedAudioMap.current.has(i)) {
-        try {
-          const url = api.getTtsAudioUrl(text, {
-            language: selectedLanguageCode,
-            gender: effectiveGender,
-            rate: tutorRate,
-            pitch: tutorPitch
-          });
-          const preAudio = new Audio(url);
-          preAudio.preload = 'auto';
-          preAudio.load();
-          preloadedAudioMap.current.set(i, preAudio);
-        } catch (_) {}
-      }
-    }
-  }, [sentences, selectedLanguageCode, tutorRate, tutorPitch, aiVoiceConfig?.gender]);
 
   // Intelligently determine which visual to display for the active spoken sentence/concept
   const activeVisual = useMemo(() => {
@@ -3123,450 +2922,6 @@ const CoursePlayer = ({
 
   const handleTakeChapterAssessmentRef = useRef(null);
 
-  // Speech TTS handler with clean speech text and natural Google Voice human cadence
-  useEffect(() => {
-    const usingAiVideo = videoStageActive;
-    if (usingAiVideo) return;
-    if (playing && !muted && !loadingExplanation && sentences.length > 0) {
-      let isCancelled = false;
-
-      const speak = (idx) => {
-        if (isCancelled || !playingRef.current || !isMountedRef.current) return;
-        if (idx >= sentences.length) {
-          setPlaying(false);
-          currentSentenceIdxRef.current = 0;
-          setCurrentSentenceIdx(0);
-          setActiveSpokenWord('');
-          if (activeLesson?.id) {
-            markLessonCompleted(activeLesson.id);
-          }
-
-          const currentIdx = course.lessons.findIndex(l => l.id === activeLesson?.id);
-          const nextLesson = course.lessons[currentIdx + 1];
-          const currentModule = activeLesson?.moduleTitle || activeLesson?.chapterTitle || '';
-          const nextModule = nextLesson?.moduleTitle || nextLesson?.chapterTitle || '';
-          const isLastLessonOfModule = !nextLesson || (currentModule !== nextModule);
-
-          if (isLastLessonOfModule) {
-            setVoiceStatusText('🎉 Chapter complete! Preparing your assessment, please wait...');
-            setLoadingQuiz(true);
-            setTimeout(() => {
-              if (handleTakeChapterAssessmentRef.current) {
-                handleTakeChapterAssessmentRef.current();
-              }
-            }, 600);
-          } else if (nextLesson) {
-            setVoiceStatusText(`✅ Lesson completed! Advancing to: ${nextLesson.title}...`);
-            isManuallyPausedRef.current = false;
-            setTimeout(() => {
-              setActiveLessonId(nextLesson.id);
-              currentSentenceIdxRef.current = 0;
-              setCurrentSentenceIdx(0);
-              setElapsedSeconds(0);
-              elapsedSecondsRef.current = 0;
-              playingRef.current = true;
-              setPlaying(true);
-            }, 800);
-          }
-          return;
-        }
-
-        const spokenText = cleanForSpeech(sentences[idx]);
-        if (!spokenText) {
-          const nextIdx = idx + 1;
-          currentSentenceIdxRef.current = nextIdx;
-          setCurrentSentenceIdx(nextIdx);
-          speak(nextIdx);
-          return;
-        }
-
-        // Real-time Presentation Slide Synchronization:
-        // Automatically flip slides to match the sentence topic being taught
-        const sourceSlides = Array.isArray(activeLesson?.sourceSlides) && activeLesson.sourceSlides.length > 0
-          ? activeLesson.sourceSlides
-          : null;
-        if (sourceSlides && sentences.length > 0) {
-          const slidePos = Math.min(sourceSlides.length - 1, Math.floor((idx / sentences.length) * sourceSlides.length));
-          const targetSlide = sourceSlides[slidePos];
-          if (targetSlide && targetSlide !== currentPageNum) {
-            setCurrentPageNum(targetSlide);
-          }
-        }
-
-        try {
-
-          // Helper to cleanly advance to the next sentence with teacher pacing
-          const handleSentenceAdvance = () => {
-            if (isCancelled || !playingRef.current || !isMountedRef.current) return;
-            if (watchdogRef.current) {
-              clearTimeout(watchdogRef.current);
-              watchdogRef.current = null;
-            }
-            if (window._skillbridgeCurrentAudio) {
-              try {
-                window._skillbridgeCurrentAudio.onended = null;
-                window._skillbridgeCurrentAudio.onerror = null;
-                window._skillbridgeCurrentAudio.onplay = null;
-                window._skillbridgeCurrentAudio.ontimeupdate = null;
-                window._skillbridgeCurrentAudio.pause();
-                window._skillbridgeCurrentAudio.currentTime = 0;
-                window._skillbridgeCurrentAudio.src = '';
-              } catch (_) {}
-              window._skillbridgeCurrentAudio = null;
-            }
-            try { window.speechSynthesis.cancel(); } catch (_) {}
-            if (utteranceRef.current) {
-              utteranceRef.current.onstart = null;
-              utteranceRef.current.onend = null;
-              utteranceRef.current.onerror = null;
-              utteranceRef.current.onboundary = null;
-              utteranceRef.current = null;
-            }
-            window._activeSpeechUtterance = null;
-            setIsAriaSpeaking(false);
-            isAriaSpeakingRef.current = false;
-            setActiveSpokenWord('');
-
-            // Live class: after asking a beat's check question, wait for the student's answer.
-            if (liveClassActiveRef.current && sentenceMetaRef.current[idx]?.isCheck) {
-              enterCheckQuestionWait(idx);
-              return;
-            }
-
-            const nextIdx = idx + 1;
-            currentSentenceIdxRef.current = nextIdx;
-            setCurrentSentenceIdx(nextIdx);
-
-            // Natural Teacher Breathing Cadence: clear pauses between sentences, headings, and bullet points
-            let pauseDurationMs = 400; // Natural short breath between normal sentences
-            if (/[?？]\s*$/.test(spokenText)) {
-              pauseDurationMs = 750; // Reflective pause for questions
-            } else if (/^(welcome|in this lesson|let's examine|now let's pay|to wrap up|next let's review|regarding)/i.test(spokenText) || /[:—]\s*$/.test(spokenText)) {
-              pauseDurationMs = 800; // Longer pause after section headings and introductions
-            } else if (/^(first and foremost|to begin with|next|also|furthermore|additionally|another important|step \d+)/i.test(spokenText)) {
-              pauseDurationMs = 650; // Distinct pause after bullet points and sequential steps
-            } else if (/[!！]\s*$/.test(spokenText) || /warning|hazard|caution|danger|safety|emergency|ppe|mandatory/i.test(spokenText)) {
-              pauseDurationMs = 600; // Pause for emphasis on critical safety terms
-            }
-
-            if (speechTimeoutRef.current) clearTimeout(speechTimeoutRef.current);
-            speechTimeoutRef.current = setTimeout(() => {
-              if (!isCancelled && playingRef.current && isMountedRef.current) {
-                speak(nextIdx);
-              }
-            }, pauseDurationMs);
-          };
-
-          // Primary: Studio Neural TTS (Microsoft Edge Neural TTS: Jenny for Female, Christopher for Male)
-          // Studio neural TTS produces broadcast-grade human waveforms. Single-source audio eliminates dual-voice overlap.
-          try {
-            // Enforce Translate-Before-TTS: never feed untranslated English text into a non-English TTS voice
-            if (selectedLanguageCode !== 'en' && !textMatchesLanguage(spokenText, selectedLanguageCode)) {
-              console.warn('[CoursePlayer] Blocked untranslated English text from non-English TTS:', selectedLanguageCode);
-              setExplanationError(true);
-              playingRef.current = false;
-              setPlaying(false);
-              setIsAriaSpeaking(false);
-              isAriaSpeakingRef.current = false;
-              return;
-            }
-            const isMale = (aiVoiceConfig?.gender || '').toLowerCase() === 'male';
-            const effectiveGender = isMale ? 'MALE' : 'FEMALE';
-
-            const audioUrl = api.getTtsAudioUrl(spokenText, {
-              language: selectedLanguageCode,
-              gender: effectiveGender,
-              rate: tutorRate,
-              pitch: tutorPitch
-            });
-
-            // Strictly neutralize any existing audio or speech synthesis
-            try { window.speechSynthesis.cancel(); } catch (_) {}
-            window._activeSpeechUtterance = null;
-
-            if (window._skillbridgeCurrentAudio) {
-              try {
-                window._skillbridgeCurrentAudio.onended = null;
-                window._skillbridgeCurrentAudio.onerror = null;
-                window._skillbridgeCurrentAudio.onplay = null;
-                window._skillbridgeCurrentAudio.ontimeupdate = null;
-                window._skillbridgeCurrentAudio.pause();
-                window._skillbridgeCurrentAudio.currentTime = 0;
-                window._skillbridgeCurrentAudio.src = '';
-              } catch (_) { }
-              window._skillbridgeCurrentAudio = null;
-            }
-
-            // Pipeline pre-fetch upcoming sentences immediately in the background
-            for (let offset = 1; offset <= 2; offset++) {
-              const targetIdx = idx + offset;
-              if (targetIdx < sentences.length && !preloadedAudioMap.current.has(targetIdx)) {
-                const textToPreload = cleanForSpeech(sentences[targetIdx]);
-                if (textToPreload) {
-                  try {
-                    const targetUrl = api.getTtsAudioUrl(textToPreload, {
-                      language: selectedLanguageCode,
-                      gender: effectiveGender,
-                      rate: tutorRate,
-                      pitch: tutorPitch
-                    });
-                    const pre = new Audio(targetUrl);
-                    pre.preload = 'auto';
-                    pre.load();
-                    preloadedAudioMap.current.set(targetIdx, pre);
-                  } catch (_) { }
-                }
-              }
-            }
-
-            // Check if this sentence was already pre-buffered into memory
-            let audio = preloadedAudioMap.current.get(idx);
-            if (!audio || audio.error) {
-              audio = new Audio(audioUrl);
-              audio.preload = 'auto';
-              preloadedAudioMap.current.set(idx, audio);
-            } else {
-              try { audio.currentTime = 0; } catch (_) {}
-            }
-            window._skillbridgeCurrentAudio = audio;
-
-            let hasStarted = false;
-            let hasAdvanced = false;
-            let playbackWatchdog = null;
-            let canplayTimer = null;
-
-            const clearTimers = () => {
-              if (playbackWatchdog) { clearTimeout(playbackWatchdog); playbackWatchdog = null; }
-              if (canplayTimer) { clearTimeout(canplayTimer); canplayTimer = null; }
-            };
-
-            const triggerAdvance = () => {
-              if (hasAdvanced || isCancelled || !playingRef.current || !isMountedRef.current) return;
-              hasAdvanced = true;
-              clearTimers();
-              setIsAriaSpeaking(false);
-              isAriaSpeakingRef.current = false;
-              handleSentenceAdvance();
-            };
-
-            const onAudioStart = () => {
-              if (hasStarted || isCancelled || !playingRef.current || !isMountedRef.current) return;
-              hasStarted = true;
-              clearTimers();
-
-              // Strictly cancel any lingering or background Web Speech synthesis
-              try { window.speechSynthesis.cancel(); } catch (_) {}
-              utteranceRef.current = null;
-              window._activeSpeechUtterance = null;
-
-              voiceManagerRef.current?.noteSpokenText?.(spokenText);
-              setIsAriaSpeaking(true);
-              isAriaSpeakingRef.current = true;
-              setPipelineState('PLAYING');
-
-              // Safety playback watchdog: if onended never fires or sub-frame stall occurs, auto-advance
-              const schedulePlaybackWatchdog = (durSeconds) => {
-                if (playbackWatchdog) clearTimeout(playbackWatchdog);
-                const watchdogDurationMs = Math.ceil(durSeconds * 1000) + 3500;
-                playbackWatchdog = setTimeout(() => {
-                  if (!hasAdvanced && playingRef.current && isMountedRef.current) {
-                    console.warn(`[VOICE] Playback watchdog reached for sentence ${idx}. Advancing cleanly...`);
-                    triggerAdvance();
-                  }
-                }, watchdogDurationMs);
-              };
-              const rateFactor = Math.max(0.5, Number(playbackRate) || 1);
-              const rawDuration = Number.isFinite(audio.duration) && audio.duration > 0
-                ? audio.duration
-                : Math.max(4, spokenText.length / (7 * rateFactor));
-              schedulePlaybackWatchdog(rawDuration);
-              audio.ondurationchange = () => {
-                if (hasStarted && !hasAdvanced && Number.isFinite(audio.duration) && audio.duration > 0) {
-                  schedulePlaybackWatchdog(audio.duration);
-                }
-              };
-            };
-
-            audio.onplay = onAudioStart;
-
-            audio.ontimeupdate = () => {
-              if (audio.duration > 0) {
-                const ratio = audio.currentTime / audio.duration;
-                const words = spokenText.split(' ');
-                const wordIdx = Math.min(words.length - 1, Math.floor(ratio * words.length));
-                setActiveSpokenWord(words[wordIdx] || '');
-              }
-            };
-
-            audio.onended = () => {
-              triggerAdvance();
-            };
-
-            audio.onerror = (e) => {
-              console.warn(`[VOICE] Studio neural stream notice for sentence ${idx}:`, e);
-              triggerAdvance();
-            };
-
-            const startPlay = () => {
-              if (!isMountedRef.current || isCancelled || !playingRef.current || hasStarted) return;
-              const playPromise = audio.play();
-              if (playPromise !== undefined) {
-                playPromise.catch((playErr) => {
-                  console.warn('[VOICE] Neural audio playback deferred:', playErr?.message);
-                  if (playErr?.name === 'NotAllowedError') {
-                    if (canplayTimer) { clearTimeout(canplayTimer); canplayTimer = null; }
-                    setAutoplayBlocked(true);
-                    playingRef.current = false;
-                    setPlaying(false);
-                    const unlockAutoplay = () => {
-                      setAutoplayBlocked(false);
-                      window.removeEventListener('click', unlockAutoplay);
-                      window.removeEventListener('keydown', unlockAutoplay);
-                      window.removeEventListener('touchstart', unlockAutoplay);
-                      if (!hasStarted && isMountedRef.current && !hasAdvanced) {
-                        playingRef.current = true;
-                        setPlaying(true);
-                      }
-                    };
-                    window.addEventListener('click', unlockAutoplay, { once: true });
-                    window.addEventListener('keydown', unlockAutoplay, { once: true });
-                    window.addEventListener('touchstart', unlockAutoplay, { once: true });
-                  } else {
-                    setTimeout(() => {
-                      if (!hasStarted && playingRef.current && isMountedRef.current && !hasAdvanced) {
-                        const retry = audio.play();
-                        if (retry !== undefined) {
-                          retry.catch(() => triggerAdvance());
-                        }
-                      }
-                    }, 600);
-                  }
-                });
-              }
-            };
-
-            // Agile Buffering Watchdog: give remote synthesis 8s max before advancing cleanly
-            canplayTimer = setTimeout(() => {
-              if (!hasStarted && playingRef.current && isMountedRef.current) {
-                console.warn('[VOICE] Neural audio stream threshold reached (8s). Advancing cleanly...');
-                triggerAdvance();
-              }
-            }, 8000);
-
-            const onAudioReady = () => {
-              audio.removeEventListener('canplay', onAudioReady);
-              audio.removeEventListener('canplaythrough', onAudioReady);
-              audio.removeEventListener('loadeddata', onAudioReady);
-              startPlay();
-            };
-
-            // Only trigger playback once audio has buffered data to avoid abort glitches
-            if (audio.readyState >= 2) {
-              startPlay();
-            } else {
-              audio.addEventListener('canplay', onAudioReady, { once: true });
-              audio.addEventListener('canplaythrough', onAudioReady, { once: true });
-              audio.addEventListener('loadeddata', onAudioReady, { once: true });
-              audio.load();
-            }
-          } catch (err) {
-            console.warn('[VOICE] Neural audio init notice:', err);
-            triggerAdvance();
-          }
-        } catch (e) {
-          console.warn('Speech execution notice:', e);
-          handleSentenceAdvance();
-        }
-      };
-
-      speak(currentSentenceIdxRef.current || 0);
-
-      return () => {
-        isCancelled = true;
-        if (speechTimeoutRef.current) {
-          clearTimeout(speechTimeoutRef.current);
-          speechTimeoutRef.current = null;
-        }
-        if (watchdogRef.current) {
-          clearTimeout(watchdogRef.current);
-          watchdogRef.current = null;
-        }
-        if (window._skillbridgeCurrentAudio) {
-          try {
-            window._skillbridgeCurrentAudio.onended = null;
-            window._skillbridgeCurrentAudio.onerror = null;
-            window._skillbridgeCurrentAudio.onplay = null;
-            window._skillbridgeCurrentAudio.ontimeupdate = null;
-            window._skillbridgeCurrentAudio.pause();
-            window._skillbridgeCurrentAudio.currentTime = 0;
-            window._skillbridgeCurrentAudio.src = '';
-            window._skillbridgeCurrentAudio = null;
-          } catch (e) { }
-        }
-        if (utteranceRef.current) {
-          utteranceRef.current.onstart = null;
-          utteranceRef.current.onend = null;
-          utteranceRef.current.onerror = null;
-          utteranceRef.current.onboundary = null;
-          utteranceRef.current = null;
-        }
-        window._activeSpeechUtterance = null;
-        try { window.speechSynthesis.cancel(); } catch (e) { }
-        const isTutorGreetingOrSpeaking = Boolean(
-          voiceManagerRef.current?.state === TutorState.ARIA_GREETING ||
-          voiceManagerRef.current?.state === TutorState.ARIA_SPEAKING ||
-          voiceManagerRef.current?.state === TutorState.PROCESSING ||
-          isAnsweringRef.current
-        );
-        if (!isTutorGreetingOrSpeaking) {
-          setIsAriaSpeaking(false);
-          isAriaSpeakingRef.current = false;
-        }
-        setActiveSpokenWord('');
-      };
-    } else {
-      if (speechTimeoutRef.current) {
-        clearTimeout(speechTimeoutRef.current);
-        speechTimeoutRef.current = null;
-      }
-      if (watchdogRef.current) {
-        clearTimeout(watchdogRef.current);
-        watchdogRef.current = null;
-      }
-      if (window._skillbridgeCurrentAudio) {
-        try {
-          window._skillbridgeCurrentAudio.onended = null;
-          window._skillbridgeCurrentAudio.onerror = null;
-          window._skillbridgeCurrentAudio.onplay = null;
-          window._skillbridgeCurrentAudio.ontimeupdate = null;
-          window._skillbridgeCurrentAudio.pause();
-          window._skillbridgeCurrentAudio.currentTime = 0;
-          window._skillbridgeCurrentAudio.src = '';
-          window._skillbridgeCurrentAudio = null;
-        } catch (e) { }
-      }
-      if (utteranceRef.current) {
-        utteranceRef.current.onstart = null;
-        utteranceRef.current.onend = null;
-        utteranceRef.current.onerror = null;
-        utteranceRef.current.onboundary = null;
-        utteranceRef.current = null;
-      }
-      window._activeSpeechUtterance = null;
-      const isTutorGreetingOrSpeaking = Boolean(
-        voiceManagerRef.current?.state === TutorState.ARIA_GREETING ||
-        voiceManagerRef.current?.state === TutorState.ARIA_SPEAKING ||
-        voiceManagerRef.current?.state === TutorState.PROCESSING ||
-        isAnsweringRef.current
-      );
-      if (!isTutorGreetingOrSpeaking) {
-        setIsAriaSpeaking(false);
-        isAriaSpeakingRef.current = false;
-        try { window.speechSynthesis.cancel(); } catch (e) { }
-      }
-      setActiveSpokenWord('');
-    }
-  }, [playing, muted, sentences, loadingExplanation, activeLesson?.id, selectedLanguageCode, preferredVoiceLangCode, aiVoiceConfig, videoStageActive]);
 
   useEffect(() => {
     activeLessonRef.current = activeLesson
@@ -3871,919 +3226,521 @@ const CoursePlayer = ({
     return groups
   }, [course.lessons, course.curriculum])
 
-  return (
-    <div className="min-h-screen lg:h-screen lg:max-h-screen overflow-y-auto lg:overflow-hidden bg-[#f4f7fc] text-[#0f172a] select-none flex flex-col font-sans">
-      {/* Sub-header Navigation with Active Language Selector */}
-      <div className="shrink-0 w-full px-3 sm:px-4 pt-1.5 sm:pt-2 pb-1 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={handleExit}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-slate-900 transition border-0 bg-transparent p-0 cursor-pointer"
-        >
-          <span className="text-base">←</span> Back
-        </button>
+  const lessonsTotal = course.lessons?.length || 0
+  const nextLessonInList = course.lessons?.[activeLessonIndex + 1] || null
+  const nextLessonUnlocked = Boolean(nextLessonInList) && (isLessonDone(activeLesson?.id) || activeLesson?.status === 'done' || activeLessonIndex + 1 <= highestUnlockedIdx)
+  const ariaTalking = isAriaSpeaking || tutorVoiceState === TutorState.ARIA_SPEAKING || tutorVoiceState === TutorState.ARIA_GREETING
+  const ariaListening = tutorVoiceState === TutorState.ACTIVE_LISTENING || tutorVoiceState === TutorState.FOLLOW_UP_LISTENING
+  const openLesson = (lessonId) => {
+    if (!lessonId || lessonId === activeLesson?.id) return
+    haltAllSkillBridgeAudio()
+    autoPlayNextVideoRef.current = true
+    setElapsedSeconds(0)
+    setActiveLessonId(lessonId)
+  }
+  // "Ask ARIA" from the player: open the chat and put the cursor in it (no voice is started, so
+  // nothing talks over anything; the avatar is there for voice).
+  const focusAriaChat = () => {
+    setChatCollapsed(false)
+    setTimeout(() => {
+      const input = chatInputRef.current
+      if (!input) return
+      input.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+      input.focus({ preventScroll: true })
+    }, 60)
+  }
+  const fmtClock = (sec) => {
+    const s = Math.max(0, Math.round(Number(sec) || 0))
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  }
 
-        {/* Multilingual Teaching Language Switcher */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-          {/* Live run status (the video frame already says so while this lesson is being prepared). */}
-          {videoGenLive?.active && playerMode !== 'preparing' && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 text-[10px] font-semibold text-orange-600">
-              <span className="h-1.5 w-1.5 rounded-full bg-orange-500 animate-pulse" />
-              Generating AI Video ({videoGenLive?.progress || 0}%)
+  return (
+    <div className="min-h-screen lg:h-screen lg:max-h-screen overflow-y-auto lg:overflow-hidden bg-slate-100/70 text-slate-900 flex flex-col font-sans">
+      <style>{`
+        .lesson-video video::cue { font-size: 0.72em; line-height: 1.3; background: rgba(2, 6, 23, 0.72); color: #f8fafc; }
+        .no-scrollbar::-webkit-scrollbar { display: none; width: 0px; height: 0px; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .thin-scroll { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+      `}</style>
+
+      {/* Top bar: back, course, progress, language */}
+      <header className="shrink-0 bg-white border-b border-slate-200">
+        <div className="px-3 sm:px-5 h-14 flex items-center gap-3 sm:gap-4">
+          <button
+            type="button"
+            onClick={handleExit}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer border-0 bg-transparent"
+          >
+            <span aria-hidden="true">←</span> Back
+          </button>
+          <div className="h-6 w-px bg-slate-200 hidden sm:block" />
+          <div className="h-8 w-8 shrink-0 rounded-lg bg-[#2563eb] text-white hidden sm:flex items-center justify-center">
+            <CourseBookIcon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-sm font-bold text-slate-900 truncate">{cleanUnsupportedWords(course.title)}</h1>
+            <div className="flex items-center gap-2 mt-0.5">
+              <div className="h-1.5 w-28 sm:w-40 rounded-full bg-slate-200 overflow-hidden">
+                <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${overallProgressPercentage}%` }} />
+              </div>
+              <span className="text-[11px] text-slate-500 font-medium tabular-nums">{overallProgressPercentage}% complete</span>
+            </div>
+          </div>
+          {(videoGenLive?.pending ?? videoGenLive?.active) && playerMode !== 'preparing' && (
+            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+              Making videos {videoGenLive?.progress || 0}%
             </span>
           )}
-          <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-            <span>🌐</span>
-            <span className="hidden sm:inline">Teaching Language:</span>
+          <label className="flex items-center gap-1.5 text-xs text-slate-500">
+            <span className="hidden sm:inline font-medium">Language</span>
+            <select
+              value={selectedLanguageCode}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="h-8 bg-white border border-slate-200 rounded-lg px-2 text-xs font-semibold text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#ff8c21]/30 focus:border-[#ff8c21] cursor-pointer transition"
+            >
+              {LANGUAGES.map((lang) => (
+                <option key={lang.value} value={lang.value}>{lang.label}</option>
+              ))}
+            </select>
           </label>
-          <select
-            value={selectedLanguageCode}
-            onChange={(e) => handleLanguageChange(e.target.value)}
-            className="bg-white border border-slate-200/90 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 shadow-2xs hover:border-[#ff8c21] focus:outline-none focus:border-[#ff8c21] cursor-pointer transition"
-          >
-            {LANGUAGES.map((lang) => (
-              <option key={lang.value} value={lang.value}>
-                {lang.label}
-              </option>
-            ))}
-          </select>
         </div>
-      </div>
+      </header>
 
-      {/* Main 3-Column Grid Layout - Dynamically Proportioned for Scaled Screens */}
-      <main className={`w-full px-3 sm:px-4 pb-2.5 sm:pb-3 grid grid-cols-1 gap-2.5 sm:gap-3 flex-1 min-h-0 overflow-visible lg:overflow-hidden ${chatCollapsed
-          ? 'lg:grid-cols-[210px_1fr_52px] xl:grid-cols-[240px_1fr_52px]'
-          : 'lg:grid-cols-[210px_1fr_240px] xl:grid-cols-[240px_1fr_260px]'
+      <main className={`w-full p-3 sm:p-4 grid grid-cols-1 gap-3 sm:gap-4 flex-1 min-h-0 lg:overflow-hidden ${chatCollapsed
+          ? 'lg:grid-cols-[250px_1fr_56px] xl:grid-cols-[280px_1fr_56px]'
+          : 'lg:grid-cols-[250px_1fr_300px] xl:grid-cols-[280px_1fr_340px]'
         }`}>
 
-        {/* LEFT COLUMN: Course Card & Modules List */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 p-3 sm:p-3.5 shadow-xs flex flex-col min-h-[220px] lg:h-full lg:min-h-0 overflow-hidden">
-          {/* Course Info Header Box */}
-          <div className="shrink-0 space-y-2">
-            <div className="flex items-center gap-2.5">
-              <div className="h-10 w-10 shrink-0 rounded-xl bg-[#2563eb] text-white flex items-center justify-center shadow-xs">
-                <CourseBookIcon className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h1 className="text-xs font-bold text-slate-900 leading-snug truncate">{cleanUnsupportedWords(course.title)}</h1>
-                <p className="text-[11px] text-slate-400 font-medium">
-                  {moduleGroups.reduce((acc, g) => acc + g.lessons.length, 0) || course.lessons?.length || 0} Lessons
-                </p>
-              </div>
-            </div>
+        {/* LEFT: lessons */}
+        <aside className="bg-white rounded-2xl border border-slate-200 flex flex-col min-h-[200px] max-h-[50vh] lg:max-h-none lg:h-full lg:min-h-0 overflow-hidden">
+          <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-100 flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Lessons</h2>
+            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+              {course.lessons.filter((l) => isLessonDone(l.id) || l.status === 'done').length}/{lessonsTotal} done
+            </span>
           </div>
-
-          <hr className="shrink-0 border-slate-100 my-2.5" />
-
-          {/* Course Content Section - Unified Module Groups */}
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 flex items-center justify-between mb-2">
-              <h2 className="text-xs font-bold text-slate-900">Curriculum Lessons</h2>
-              <span className="text-[10px] text-slate-400 font-semibold">
-                {moduleGroups.reduce((acc, g) => acc + g.lessons.length, 0) || course.lessons?.length || 0} Total
-              </span>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5 no-scrollbar">
-              {moduleGroups.map((group, gIdx) => (
-                <div key={gIdx} className="space-y-1.5">
-                  {/* Unified Module Group Header */}
-                  <div className="flex items-center justify-between px-1 pt-1 pb-0.5">
-                    <span className="text-[10px] font-bold text-[#ff8c21] uppercase tracking-wide truncate max-w-[80%]" title={group.moduleTitle}>
-                      {cleanUnsupportedWords(group.moduleTitle)}
-                    </span>
-                    <span className="text-[9px] font-semibold text-slate-400">
-                      {group.lessons.length} {group.lessons.length === 1 ? 'lesson' : 'lessons'}
-                    </span>
-                  </div>
-
-                  {/* Clean Lesson Items Inside This Module */}
-                  <ul className="space-y-1.5">
-                    {group.lessons.map(({ lesson, index }) => {
-                      const isActive = lesson.id === activeLesson?.id
-                      const isCompleted = isLessonDone(lesson.id) || lesson.status === 'done'
-                      const prevLessonDone = Boolean(index > 0 && (isLessonDone(course.lessons[index - 1]?.id) || course.lessons[index - 1]?.status === 'done'))
-                      const isUnlocked = index === 0 || isCompleted || prevLessonDone || index <= highestUnlockedIdx
-
-                      return (
-                        <li key={lesson.id} ref={isActive ? activeLessonListRef : null}>
-                          <button
-                            type="button"
-                            disabled={!isUnlocked}
-                            onClick={() => {
-                              if (isUnlocked) {
-                                try {
-      if (window._skillbridgeCurrentAudio) {
-        window._skillbridgeCurrentAudio.pause();
-        window._skillbridgeCurrentAudio.currentTime = 0;
-        window._skillbridgeCurrentAudio = null;
-      }
-      window.speechSynthesis.cancel();
-      preloadedAudioMap.current.clear();
-    } catch (e) { }
-                                setActiveLessonId(lesson.id)
-                                setCurrentSentenceIdx(0)
-                                setElapsedSeconds(0)
-                                setPlaying(true)
-                                setChatCollapsed(true)
-                                requestPlayerFullscreen()
-                              }
-                            }}
-                            className={`w-full flex items-center gap-2 p-2.5 rounded-xl border text-left transition cursor-pointer ${isActive
-                              ? 'bg-[#eff6ff] border-blue-200 shadow-2xs font-semibold'
-                              : isCompleted
-                                ? 'bg-slate-50 border-slate-100 hover:bg-slate-100'
-                                : isUnlocked
-                                  ? 'bg-slate-50 border-slate-100 hover:bg-slate-100 text-slate-800'
-                                  : 'bg-slate-50/60 border-slate-100 text-slate-700 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed'
-                              }`}
-                          >
-                            {/* Left Icon Badge */}
-                            <span
-                              className={`h-6 w-6 shrink-0 rounded-full flex items-center justify-center text-[10px] font-bold ${isActive
-                                ? 'bg-[#2563eb] text-white shadow-xs'
-                                : isCompleted
-                                  ? 'bg-[#22c55e] text-white'
-                                  : isUnlocked
-                                    ? 'bg-slate-200 text-slate-700'
-                                    : 'bg-slate-200 text-slate-400'
-                                }`}
-                            >
-                              {isActive ? '▶' : isCompleted ? '✓' : (isUnlocked ? '▶' : '🔒')}
-                            </span>
-
-                            {/* Clean Numbered Lesson Title & Duration */}
-                            <div className="min-w-0 flex-1">
-                              <p className={`text-[11px] leading-snug truncate ${isActive ? 'font-bold text-slate-900' : 'font-medium text-slate-800'}`}>
-                                {index + 1}. {cleanUnsupportedWords(lesson.title)}
-                              </p>
-                              <p className="text-[10px] text-slate-400 font-normal mt-0.5">
-                                {getRealLessonDurationStr(lesson, lesson.id === activeLesson?.id ? explanation : null, index)}
-                              </p>
-                            </div>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* CENTER COLUMN: ENLARGED Video/Slide Play Screen */}
-        <section className="flex flex-col h-full min-h-0 overflow-hidden gap-2">
-          {/* Active Lesson Header & Hands-Free Status Banner */}
-          <div className="shrink-0 flex items-center justify-between gap-2 flex-wrap">
-            <div className="min-w-0 flex-1">
-              {(activeLesson?.chapterTitle || activeLesson?.moduleTitle) && (
-                <span className="text-[10px] font-bold text-[#ff8c21] uppercase tracking-wider truncate block">
-                  {cleanUnsupportedWords(activeLesson.chapterTitle || activeLesson.moduleTitle)}
-                </span>
-              )}
-              <h2 className="text-base font-bold text-slate-900 leading-snug truncate">
-                {cleanUnsupportedWords(activeLesson?.title || 'Introduction to Lesson Topics')}
-              </h2>
-            </div>
-
-          </div>
-
-          {/* ENLARGED CENTER LECTURE SLIDE VIDEO PLAYER UI WITH Sleek CONTROL BAR */}
-          <div ref={playerRef} className="flex-1 min-h-0 bg-[#0f172a] text-white rounded-2xl border border-slate-800 shadow-md relative overflow-hidden flex flex-col justify-between">
-            {/* Autonomous AI Tutor Autoplay Activation Banner */}
-            {autoplayBlocked && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAutoplayBlocked(false);
-                  handleTogglePlay();
-                }}
-                className="absolute top-4 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 bg-gradient-to-r from-[#ff8c21] to-amber-500 text-white rounded-full font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2 hover:scale-105 active:scale-95 transition-all duration-200 animate-bounce border border-white/30 cursor-pointer"
-              >
-                <span>▶️</span>
-                <span>Click here to start course teaching with {aiTutorName}</span>
-                <span className="bg-white/20 rounded-full px-2 py-0.5 text-[10px] uppercase font-bold tracking-wider">Start</span>
-              </button>
-            )}
-
-            {/* Chapter Completed - Waiting for Assessment Overlay */}
-            {loadingQuiz && (
-              <div className="absolute inset-0 z-40 bg-[#070d1e]/95 backdrop-blur-md flex flex-col items-center justify-center text-center p-6 select-none animate-fadeIn">
-                <div className="relative mb-4">
-                  <div className="h-16 w-16 rounded-2xl bg-[#ff8c21]/20 border border-[#ff8c21]/40 text-[#ff8c21] flex items-center justify-center text-3xl shadow-lg">
-                    📝
-                  </div>
-                  <span className="absolute -top-1 -right-1 flex h-4 w-4">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ff8c21] opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-4 w-4 bg-[#ff8c21]"></span>
-                  </span>
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ff8c21]/15 border border-[#ff8c21]/30 text-[#ff8c21] text-xs font-bold uppercase tracking-wider mb-2">
-                  🎉 Chapter Completed!
-                </span>
-                <h3 className="text-lg sm:text-xl font-bold text-white mb-2">
-                  Please Wait for Assessment
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-300 max-w-md mb-5 leading-relaxed">
-                  Great job finishing this chapter! {aiTutorName} is preparing your personalized chapter assessment. The quiz will start automatically in a few seconds...
-                </p>
-                <div className="flex items-center gap-3 bg-slate-800/90 border border-slate-700/80 px-4 py-2 rounded-xl text-xs font-medium text-slate-300 shadow-inner">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#ff8c21]/20 border-t-[#ff8c21]" />
-                  <span>Preparing chapter assessment questions...</span>
-                </div>
-              </div>
-            )}
-
-            <style>{`
-              /* Lesson video captions: smaller, so they do not cover the slide's tip card */
-              .lesson-parts { scrollbar-width: none; }
-              .lesson-parts::-webkit-scrollbar { display: none; }
-              .lesson-video video::cue { font-size: 0.72em; line-height: 1.3; background: rgba(2, 6, 23, 0.72); color: #f8fafc; }
-              @keyframes pulse-glow {
-                0%, 100% { transform: scale(1); filter: drop-shadow(0 0 16px rgba(245,130,32,0.35)); }
-                50% { transform: scale(1.04); filter: drop-shadow(0 0 28px rgba(245,130,32,0.60)); }
-              }
-              @keyframes wave-bar {
-                0%, 100% { height: 8px; }
-                50% { height: 30px; }
-              }
-              .avatar-active {
-                animation: pulse-glow 2s infinite ease-in-out;
-              }
-              .wave-line {
-                animation: wave-bar 1.2s ease-in-out infinite;
-              }
-              .wave-line:nth-child(2) { animation-delay: 0.15s; }
-              .wave-line:nth-child(3) { animation-delay: 0.3s; }
-              .wave-line:nth-child(4) { animation-delay: 0.1s; }
-              .wave-line:nth-child(5) { animation-delay: 0.25s; }
-              .no-scrollbar::-webkit-scrollbar { display: none; width: 0px; height: 0px; }
-              .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-            `}</style>
-
-            <div className="p-3 sm:p-4 lg:p-5 flex flex-col flex-1 min-h-0 justify-between">
-              {/* Split Content: Presentation Slide (Left) & Tutor Avatar (Right) */}
-              <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 lg:gap-5 items-center my-0.5 sm:my-1">
-                {/* Left Universal Document Viewer Canvas Container */}
-                <div className={lessonVideoView
-                  ? 'md:col-span-8 lg:col-span-9 bg-black rounded-2xl h-full flex flex-col justify-center overflow-hidden shadow-2xl relative min-h-[180px]'
-                  : 'md:col-span-7 lg:col-span-8 bg-[#0b1329] rounded-2xl border-2 border-slate-700/80 p-2.5 sm:p-3 h-full flex flex-col justify-between overflow-hidden shadow-2xl relative min-h-[180px]'}>
-                  {/* Main Display Canvas: Slide Screen Only */}
-                  <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden relative">
-                    {/* Non-intrusive floating explanation badge while assistant pre-warms explanation */}
-                    {explanationError && (
-                      <div className="absolute top-2 left-2 z-30 flex items-center gap-2 bg-slate-900/95 border border-amber-500/40 backdrop-blur-md rounded-xl px-3 py-1.5 shadow-xl animate-fadeIn">
-                        <span className="text-amber-400 text-xs">⚠️</span>
-                        <span className="text-xs text-slate-200 font-medium">
-                          Couldn't load the lesson in {preferredLanguage}.
-                        </span>
+          <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-2 py-2 space-y-3">
+            {moduleGroups.map((group, gIdx) => (
+              <div key={gIdx}>
+                {moduleGroups.length > 1 && (
+                  <p className="px-2 pt-1 pb-1.5 text-[10px] font-bold text-[#ff8c21] uppercase tracking-wider truncate" title={group.moduleTitle}>
+                    {cleanUnsupportedWords(group.moduleTitle)}
+                  </p>
+                )}
+                <ul className="space-y-0.5">
+                  {group.lessons.map(({ lesson, index }) => {
+                    const isActive = lesson.id === activeLesson?.id
+                    const isCompleted = isLessonDone(lesson.id) || lesson.status === 'done'
+                    const prevLessonDone = Boolean(index > 0 && (isLessonDone(course.lessons[index - 1]?.id) || course.lessons[index - 1]?.status === 'done'))
+                    const isUnlocked = index === 0 || isCompleted || prevLessonDone || index <= highestUnlockedIdx
+                    return (
+                      <li key={lesson.id} ref={isActive ? activeLessonListRef : null}>
                         <button
                           type="button"
-                          className="ml-1 px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 hover:text-amber-200 font-semibold text-xs rounded-md border border-amber-500/40 transition-colors cursor-pointer"
-                          onClick={() => {
-                            setExplanationError(false);
-                            setRetryCount(count => count + 1);
-                          }}
+                          disabled={!isUnlocked}
+                          onClick={() => isUnlocked && openLesson(lesson.id)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition border-0 cursor-pointer disabled:cursor-not-allowed ${isActive
+                            ? 'bg-blue-50 ring-1 ring-blue-200'
+                            : isUnlocked ? 'bg-transparent hover:bg-slate-50' : 'bg-transparent opacity-50'
+                            }`}
                         >
-                          Retry
-                        </button>
-                      </div>
-                    )}
-                    {loadingExplanation && !explanation && (
-                      <div className="absolute top-2 left-2 right-2 z-30 bg-slate-900/90 border border-[#ff8c21]/40 backdrop-blur-md rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs text-[#ff8c21] shadow-lg animate-fadeIn">
-                        <div className="h-3 w-3 animate-spin rounded-full border-2 border-[#ff8c21]/20 border-t-[#ff8c21]" />
-                        <span className="font-semibold text-[11px]">Loading lesson content...</span>
-                      </div>
-                    )}
-
-                    {/* Single Unified Player: AI Video when generated, otherwise Slide/Document Viewer */}
-                    {playerMode === 'loading' ? (
-                      <div className="flex-1 min-h-0 flex items-center justify-center">
-                        <div className="flex items-center gap-2 text-slate-300">
-                          <div className="h-4 w-4 animate-spin rounded-full border-2 border-[#ff8c21]/20 border-t-[#ff8c21]" />
-                          <span className="font-semibold text-xs">Loading lesson...</span>
-                        </div>
-                      </div>
-                    ) : lessonVideoPending ? (
-                      <div className="flex-1 min-h-0 flex items-center justify-center">
-                        <div className="relative w-full max-h-full aspect-video mx-auto rounded-xl bg-[#3B2547] overflow-hidden flex flex-col items-center justify-center text-center px-6">
-                          <div className="h-14 w-14 animate-spin rounded-full border-4 border-[#F59E0B]/25 border-t-[#F59E0B] mb-5" />
-                          <p className="text-white text-lg sm:text-xl font-bold mb-1">Preparing your animated lesson</p>
-                          <p className="text-slate-300 text-xs sm:text-sm max-w-md">
-                            {String(videoGenLive?.currentLessonId ?? '') === String(activeLesson?.id ?? '-')
-                              ? `This lesson's video is being made now${videoGenLive?.stageLanguage ? ` (${String(videoGenLive.stageLanguage).toUpperCase()})` : ''}.`
-                              : `Videos are being made lesson by lesson${videoGenLive?.lessonsTotal ? ` (${Math.min((videoGenLive.lessonsDone || 0) + 1, videoGenLive.lessonsTotal)} of ${videoGenLive.lessonsTotal})` : ''}.`}
-                            {' '}It will start here automatically when it is ready.
-                          </p>
-                        </div>
-                      </div>
-                    ) : showLiveClass ? (
-                      <>
-                      <LiveClassStage
-                        beats={lectureBeats || []}
-                        beatIdx={liveBeatIdx}
-                        posInBeat={checkPending ? (liveMeta?.count ?? 0) : (liveMeta?.pos ?? 0)}
-                        beatSentenceCount={liveMeta?.count ?? 1}
-                        isCheckSentence={Boolean(liveMeta?.isCheck && playing)}
-                        checkState={checkPending}
-                        playing={playing}
-                        tutorName={aiTutorName}
-                        courseTitle={cleanUnsupportedWords(course?.title || '')}
-                        lessonTitle={cleanUnsupportedWords(activeLesson?.title || '')}
-                        sourceSlide={currentDocPage?.image ? { image: currentDocPage.image, label: `${currentDocPage?.title || 'Slide'} • ${currentPageNum}` } : null}
-                        onOpenSourceSlide={() => setEnlargedVisual({ dataUrl: currentDocPage?.image, name: currentDocPage?.title })}
-                        onSkipCheck={skipCheckQuestion}
-                      />
-                      </>
-                    ) : videoModeActive ? (
-                      <div className="flex-1 min-h-0 flex flex-col justify-center overflow-hidden">
-                        <div className="lesson-video relative w-full max-h-full aspect-video mx-auto bg-black overflow-hidden flex items-center justify-center">
-                          <video
-                            ref={videoPlayerRef}
-                            key={`${activeLanguageVideo.language}-${activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url}`}
-                            src={api.getAuthenticatedVideoUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
-                            preload="auto"
-                            controls
-                            playsInline
-                            autoPlay={autoPlayNextVideoRef.current}
-                            onLoadedMetadata={() => {
-                              if (videoPlayerRef.current) {
-                                videoPlayerRef.current.playbackRate = videoPlaybackRate;
-                              }
-                            }}
-                            onPlay={() => {
-                              autoPlayNextVideoRef.current = false;
-                              // One voice at a time: playing the video stops ARIA if it is still talking.
-                              const vm = voiceManagerRef.current;
-                              if (vm && (vm.isTutorSpeaking || (vm.state && vm.state !== TutorState.SLEEPING))) {
-                                try { chatAbortControllerRef.current?.abort?.(); } catch (_) {}
-                                haltAllSkillBridgeAudio();
-                                vm.returnToSleep?.();
-                              }
-                              wasVideoPlayingRef.current = false;
-                              // Pressing play while a question is open means "skip it".
-                              if (checkPendingRef.current && !checkPendingRef.current.answer) {
-                                clearCheckPending();
-                                wasVideoPlayingRef.current = false;
-                              }
-                              voiceManagerRef.current?.setLecturePlaying?.(true);
-                            }}
-                            onSeeked={(e) => {
-                              const t = e.currentTarget.currentTime || 0;
-                              (videoScenesRef.current || []).forEach((sc, i) => {
-                                if (Number(sc.end) > t + 0.5) askedVideoChecksRef.current.delete(`${activeLanguageVideo?.id || ''}#${i}`);
-                              });
-                            }}
-                            onPause={() => voiceManagerRef.current?.setLecturePlaying?.(false)}
-                            onTimeUpdate={(e) => {
-                              handleVideoTimeForChecks(e.currentTarget.currentTime || 0);
-                              const t = Math.floor(e.currentTarget.currentTime || 0);
-                              setElapsedSeconds(t);
-                              elapsedSecondsRef.current = t;
-                              if (activeLesson?.id && t > 0 && t % 5 === 0) {
-                                saveLessonPlayback(activeLesson.id, 0, t);
-                              }
-                            }}
-                            onEnded={() => {
-                              voiceManagerRef.current?.setLecturePlaying?.(false);
-                              if (activeLesson?.id && !isLessonDone(activeLesson.id)) {
-                                setCompletedLessonIds((prev) =>
-                                  prev.includes(activeLesson.id) ? prev : [...prev, activeLesson.id]
-                                );
-                                api.saveProgress(course.id, activeLesson.id, true, 100).catch(() => {});
-                              }
-                              if (!lessonVideoReady) return;
-                              const currentIdx = course.lessons.findIndex(l => l.id === activeLesson?.id);
-                              const nextLesson = course.lessons[currentIdx + 1];
-                              const currentModule = activeLesson?.moduleTitle || activeLesson?.chapterTitle || '';
-                              const nextModule = nextLesson?.moduleTitle || nextLesson?.chapterTitle || '';
-                              if (!nextLesson || currentModule !== nextModule) {
-                                setVoiceStatusText('🎉 Chapter complete! Preparing your assessment, please wait...');
-                                setLoadingQuiz(true);
-                                setTimeout(() => handleTakeChapterAssessmentRef.current?.(), 600);
-                              } else {
-                                setVoiceStatusText(`✅ Lesson completed! Advancing to: ${nextLesson.title}...`);
-                                autoPlayNextVideoRef.current = true;
-                                setTimeout(() => setActiveLessonId(nextLesson.id), 800);
-                              }
-                            }}
-                            className="w-full h-full object-contain bg-black"
-                          >
-                            {(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl) && (
-                              <track
-                                kind="subtitles"
-                                src={api.getAuthenticatedVideoUrl(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl)}
-                                srcLang={activeLanguageVideo.language || selectedLanguageCode}
-                                label={currentLangObj.native || selectedLanguageCode.toUpperCase()}
-                                default
-                              />
-                            )}
-                          </video>
-                          {checkPending?.source === 'video' && (
-                            <VideoCheckOverlay checkState={checkPending} tutorName={aiTutorName} onSkip={skipCheckQuestion} />
-                          )}
-                        </div>
-                        {videoScenes.length > 1 && (
-                          <div className="lesson-parts shrink-0 px-3 pt-2 flex gap-1.5 overflow-x-auto" role="list" aria-label="Lesson parts">
-                            {videoScenes.map((sc, i) => {
-                              const start = Number(sc.start) || 0;
-                              const end = Number(sc.end) || start;
-                              const current = elapsedSeconds >= Math.floor(start) && (i === videoScenes.length - 1 || elapsedSeconds < Math.floor(end));
-                              const len = Math.max(0, Math.round(end - start));
-                              return (
-                                <button
-                                  key={`${sc.beatIndex ?? i}`}
-                                  ref={current ? (el) => el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) : undefined}
-                                  type="button"
-                                  role="listitem"
-                                  onClick={() => {
-                                    const v = videoPlayerRef.current;
-                                    if (!v) return;
-                                    v.currentTime = start + 0.05;
-                                    v.play?.().catch(() => {});
-                                  }}
-                                  title={sc.title || `Part ${i + 1}`}
-                                  className={`shrink-0 max-w-[220px] flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition cursor-pointer ${
-                                    current
-                                      ? 'bg-[#ff8c21]/15 border-[#ff8c21] text-white'
-                                      : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:border-slate-500'
-                                  }`}
-                                >
-                                  <span className={`font-bold ${current ? 'text-[#ff8c21]' : 'text-slate-400'}`}>{i + 1}</span>
-                                  <span className="truncate font-semibold">{sc.title || `Part ${i + 1}`}</span>
-                                  <span className="text-slate-400 tabular-nums">{Math.floor(len / 60)}:{String(len % 60).padStart(2, '0')}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                        <div className="shrink-0 py-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-300 px-3 flex-wrap">
-                          <span>
-                            🎬 AI Course Video • Language: <strong className="text-white uppercase">{activeLanguageVideo.language}</strong>
+                          <span className={`h-7 w-7 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold ${isActive
+                            ? 'bg-[#2563eb] text-white'
+                            : isCompleted ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                            }`}>
+                            {isCompleted && !isActive ? '✓' : isUnlocked ? index + 1 : '🔒'}
                           </span>
-                          <div className="flex items-center gap-3">
-                            <label className="flex items-center gap-1 text-[11px] text-slate-300">
-                              <span>Speed:</span>
-                              <select
-                                value={videoPlaybackRate}
-                                onChange={(e) => {
-                                  const rate = Number(e.target.value) || 1;
-                                  setVideoPlaybackRate(rate);
-                                  if (videoPlayerRef.current) {
-                                    videoPlayerRef.current.playbackRate = rate;
-                                  }
-                                }}
-                                className="bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] font-bold text-white cursor-pointer"
-                              >
-                                <option value={0.75}>0.75x</option>
-                                <option value={1}>1x</option>
-                                <option value={1.25}>1.25x</option>
-                                <option value={1.5}>1.5x</option>
-                              </select>
-                            </label>
-                            {activeLanguageVideo.srtUrl && (
-                              <a
-                                href={api.getAuthenticatedVideoUrl(activeLanguageVideo.srtUrl)}
-                                download={`${activeLanguageVideo.language}.srt`}
-                                className="text-[#ff8c21] hover:underline font-semibold"
-                              >
-                                Download Subtitles (.srt)
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    ) : !slideImageLoadError && (currentDocPage?.image || (activeVisual && (activeVisual.dataUrl || activeVisual.url))) ? (
-                      <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
-                        <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950/80 shadow-lg relative group flex flex-col">
-                          <div className={`relative flex-1 min-h-0 flex bg-black/60 ${zoomLevel > 1 || fitToWidth ? 'overflow-auto no-scrollbar items-start justify-center p-1 sm:p-2' : 'overflow-hidden items-center justify-center p-1 sm:p-2'}`}>
-                            <img
-                              src={currentDocPage?.image || activeVisual?.dataUrl || activeVisual?.url}
-                              alt={currentDocPage?.title || activeVisual?.descr || 'Presentation Slide'}
-                              onError={() => setSlideImageLoadError(true)}
-                              style={{
-                                transform: zoomLevel !== 1 ? `scale(${zoomLevel})` : undefined,
-                                transformOrigin: 'center top',
-                                transition: 'transform 0.15s ease-out'
-                              }}
-                              className={`rounded-lg shadow-2xl cursor-zoom-in transition-all duration-200 ${
-                                fitToWidth
-                                  ? 'w-full h-auto object-contain max-h-none'
-                                  : 'max-h-full max-w-full w-auto h-auto object-contain'
-                              }`}
-                              onClick={() => setEnlargedVisual({ dataUrl: currentDocPage?.image || activeVisual?.dataUrl || activeVisual?.url, name: currentDocPage?.title || activeVisual?.name })}
-                              title="Click to view full-resolution presentation slide"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      /* Interactive PowerPoint Presentation Slide Canvas (when image is rendering or text-structured) */
-                      <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
-                        <div className="flex-1 min-h-0 rounded-xl overflow-hidden border border-slate-700/80 bg-linear-to-br from-[#0c142c] via-[#101b3d] to-[#070d1e] shadow-xl relative flex flex-col p-4 sm:p-6 text-white justify-between">
-                          {/* Slide Stage Header */}
-                          <div className="shrink-0 pb-3 border-b border-slate-700/60 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="h-6 w-6 rounded-lg bg-[#ff8c21]/20 text-[#ff8c21] border border-[#ff8c21]/40 flex items-center justify-center text-xs font-bold">
-                                📊
-                              </span>
-                              <div>
-                                <span className="text-[10px] font-bold text-[#ff8c21] uppercase tracking-wider block">
-                                  {fileTypeBadge.includes('SLIDE') ? 'PowerPoint Presentation' : 'Training Document'} • {currentPageNum} / {totalPages}
-                                </span>
-                                <h3 className="text-sm sm:text-base lg:text-lg font-bold text-white leading-tight">
-                                  {cleanUnsupportedWords(currentDocPage?.title || activeLesson?.title || `Slide ${currentPageNum}`)}
-                                </h3>
-                              </div>
-                            </div>
-                            <span className="text-[10px] text-slate-400 font-semibold px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                              {cleanUnsupportedWords(course.title)}
+                          <span className="min-w-0 flex-1">
+                            <span className={`block text-[12.5px] leading-snug line-clamp-2 ${isActive ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                              {cleanUnsupportedWords(lesson.title)}
                             </span>
-                          </div>
-
-                          {/* Slide Body Content */}
-                          <div className="flex-1 min-h-0 my-3 overflow-y-auto pr-1 space-y-3 no-scrollbar text-left">
-                            {/* Headings */}
-                            {currentDocPage?.headings && currentDocPage.headings.length > 0 && (
-                              <div className="space-y-1">
-                                {currentDocPage.headings.map((h, hIdx) => (
-                                  <h4 key={hIdx} className="text-xs sm:text-sm font-semibold text-orange-200">
-                                    {h}
-                                  </h4>
-                                ))}
-                              </div>
-                            )}
-
-                            {/* Bullet points */}
-                            {currentDocPage?.bulletPoints && currentDocPage.bulletPoints.length > 0 ? (
-                              <ul className="space-y-2 text-xs sm:text-[13px] text-slate-200">
-                                {currentDocPage.bulletPoints.map((bp, bpIdx) => (
-                                  <li key={bpIdx} className="flex items-start gap-2.5 leading-relaxed bg-slate-800/40 p-2 rounded-lg border border-slate-700/40">
-                                    <span className="text-[#ff8c21] font-bold text-sm leading-none mt-0.5">▸</span>
-                                    <span className="flex-1">{bp.replace(/^[-*•]\s*/, '')}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : currentDocPage?.text ? (
-                              <div className="text-xs sm:text-[13px] text-slate-300 leading-relaxed whitespace-pre-line bg-slate-800/30 p-3 rounded-xl border border-slate-700/40">
-                                {currentDocPage.text.slice(0, 800)}
-                              </div>
-                            ) : (
-                              <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-400">
-                                <span className="text-3xl mb-2">📊</span>
-                                <p className="text-xs font-semibold text-slate-300">
-                                  PowerPoint Slide {currentPageNum}: {currentDocPage?.title}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Slide Stage Footer */}
-                          <div className="shrink-0 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
-                            <span className="flex items-center gap-1.5 font-medium">
-                              <span className="text-[#ff8c21]">●</span> SkillBridge Interactive Slide Player
+                            <span className="block text-[10.5px] text-slate-400 mt-0.5">
+                              {isActive && playerMode === 'video' ? 'Now playing' : getRealLessonDurationStr(lesson, null, index)}
                             </span>
-                            <span className="font-mono text-slate-400 font-bold">
-                              Slide {currentPageNum} of {totalPages}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </aside>
 
-                  </div>
-                </div>
+        {/* CENTER: the lesson video */}
+        <section className="min-h-0 lg:h-full overflow-y-auto no-scrollbar flex flex-col gap-3">
+          <div className="shrink-0 flex items-end justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-500">
+                Lesson {activeLessonIndex + 1} of {lessonsTotal}
+                {(activeLesson?.chapterTitle || activeLesson?.moduleTitle) && (
+                  <span className="text-[#ff8c21]"> · {cleanUnsupportedWords(activeLesson.chapterTitle || activeLesson.moduleTitle)}</span>
+                )}
+              </p>
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-tight truncate">
+                {cleanUnsupportedWords(activeLesson?.title || '')}
+              </h2>
+            </div>
+            {nextLessonInList && (
+              <button
+                type="button"
+                disabled={!nextLessonUnlocked}
+                onClick={() => openLesson(nextLessonInList.id)}
+                className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                title={nextLessonUnlocked ? `Next: ${nextLessonInList.title}` : 'Finish this lesson to unlock the next one'}
+              >
+                Next lesson <span aria-hidden="true">→</span>
+              </button>
+            )}
+          </div>
 
-                {/* Right ARIA Tutor Circle Avatar with Human Educator Avatar */}
-                <div className={`${lessonVideoView ? 'md:col-span-4 lg:col-span-3' : 'md:col-span-5 lg:col-span-4'} h-full flex flex-col items-center justify-center text-center border-t md:border-t-0 md:border-l border-white/10 pt-3 md:pt-0 px-2 sm:px-4`}>
-                  {/* Circular Avatar Frame with Human Educator Avatar (Clickable to call) */}
-                  <button
-                    type="button"
-                    onClick={handleAvatarCall}
-                    title={`Click to call ${aiTutorName} (or say "${aiWakeWord}")`}
-                    className={`relative flex items-center justify-center h-28 w-28 sm:h-36 sm:w-36 md:h-40 md:w-40 lg:h-44 lg:w-44 rounded-full bg-[#182337] border-2 sm:border-[2.5px] cursor-pointer focus:outline-none ${
-                      isAriaSpeaking || tutorVoiceState === TutorState.ARIA_SPEAKING || tutorVoiceState === TutorState.ARIA_GREETING
-                        ? 'border-[#ff8c21]/90 shadow-[0_0_30px_rgba(245,130,32,0.4)] avatar-active ring-4 ring-[#ff8c21]/20'
-                        : tutorVoiceState === TutorState.ACTIVE_LISTENING || tutorVoiceState === TutorState.FOLLOW_UP_LISTENING
-                          ? 'border-emerald-500 shadow-[0_0_30px_rgba(16,185,129,0.35)] ring-4 ring-emerald-500/20 animate-pulse'
-                          : 'border-[#293c5d] shadow-2xl'
-                    }`}
-                  >
-                    <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center pointer-events-none">
-                      <LipSyncAvatar
-                        character={(aiVoiceConfig?.gender || '').toLowerCase() === 'male' ? 'male' : 'female'}
-                        isSpeaking={isAriaSpeaking || tutorVoiceState === TutorState.ARIA_SPEAKING || tutorVoiceState === TutorState.ARIA_GREETING}
-                        audioElement={typeof window !== 'undefined' ? window._skillbridgeCurrentAudio : null}
-                        size={176}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
+          {/* Player */}
+          <div
+            ref={playerRef}
+            className="lesson-video relative w-full mx-auto aspect-video bg-slate-950 rounded-2xl overflow-hidden shadow-lg ring-1 ring-black/5 shrink-0"
+            style={{ maxWidth: 'calc((100vh - 230px) * 16 / 9)', minWidth: 'min(100%, 320px)' }}
+          >
+            {loadingQuiz && (
+              <div className="absolute inset-0 z-40 bg-slate-950/95 flex flex-col items-center justify-center text-center p-6">
+                <span className="text-4xl mb-3" aria-hidden="true">🎉</span>
+                <h3 className="text-lg sm:text-xl font-bold text-white mb-1">Chapter complete</h3>
+                <p className="text-sm text-slate-300 max-w-md mb-5">{aiTutorName} is preparing your chapter assessment. It starts in a few seconds.</p>
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#ff8c21]/25 border-t-[#ff8c21]" />
+              </div>
+            )}
 
-                    {/* Calling / Listening ripple ring when awake */}
-                    {(tutorVoiceState === TutorState.ACTIVE_LISTENING || tutorVoiceState === TutorState.FOLLOW_UP_LISTENING) && (
-                      <span className="absolute -inset-2 rounded-full border-2 border-emerald-400 animate-ping opacity-60 pointer-events-none" />
-                    )}
-                  </button>
+            {playerMode === 'loading' ? (
+              <div className="absolute inset-0 flex items-center justify-center gap-2 text-slate-300">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-white/15 border-t-white/80" />
+                <span className="text-sm font-medium">Loading lesson…</span>
+              </div>
+            ) : playerMode === 'preparing' ? (
+              <div className="absolute inset-0 bg-gradient-to-br from-[#2a1d3a] to-[#3B2547] flex flex-col items-center justify-center text-center px-6">
+                <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#F59E0B]/25 border-t-[#F59E0B] mb-5" />
+                <p className="text-white text-lg sm:text-xl font-bold mb-1.5">Preparing your animated lesson</p>
+                <p className="text-slate-300 text-sm max-w-md">
+                  {String(videoGenLive?.currentLessonId ?? '') === String(activeLesson?.id ?? '-')
+                    ? `This lesson's video is being made now${videoGenLive?.stageLanguage ? ` (${String(videoGenLive.stageLanguage).toUpperCase()})` : ''}.`
+                    : `Videos are being made lesson by lesson${videoGenLive?.lessonsTotal ? ` (${Math.min((videoGenLive.lessonsDone || 0) + 1, videoGenLive.lessonsTotal)} of ${videoGenLive.lessonsTotal})` : ''}.`}
+                  {' '}It starts here automatically when ready.
+                </p>
+              </div>
+            ) : playerMode === 'unavailable' ? (
+              <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-slate-800 flex flex-col items-center justify-center text-center px-6">
+                <span className="text-4xl mb-3" aria-hidden="true">🎬</span>
+                <p className="text-white text-lg font-bold mb-1.5">This lesson's video isn't ready yet</p>
+                <p className="text-slate-300 text-sm max-w-md">
+                  {lessonFailedInRun
+                    ? "Making this lesson's video didn't work this time. Your trainer can generate it again."
+                    : "Your trainer hasn't generated it yet. It will appear here by itself once it's made."}
+                  {' '}Meanwhile, ask {aiTutorName} anything about “{cleanUnsupportedWords(activeLesson?.title || 'this lesson')}”.
+                </p>
+                <button
+                  type="button"
+                  onClick={focusAriaChat}
+                  className="mt-5 h-9 px-4 rounded-xl bg-[#ff8c21] hover:bg-[#e87a15] text-white text-xs font-bold border-0 cursor-pointer transition"
+                >
+                  Ask {aiTutorName}
+                </button>
+              </div>
+            ) : (
+              <>
+                <video
+                  ref={videoPlayerRef}
+                  key={`${activeLanguageVideo.language}-${activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url}`}
+                  src={api.getAuthenticatedVideoUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
+                  preload="auto"
+                  controls
+                  playsInline
+                  autoPlay={autoPlayNextVideoRef.current}
+                  onLoadedMetadata={() => {
+                    if (videoPlayerRef.current) {
+                      videoPlayerRef.current.playbackRate = videoPlaybackRate;
+                    }
+                  }}
+                  onPlay={() => {
+                    autoPlayNextVideoRef.current = false;
+                    // One voice at a time: playing the video stops ARIA if it is still talking.
+                    const vm = voiceManagerRef.current;
+                    if (vm && (vm.isTutorSpeaking || (vm.state && vm.state !== TutorState.SLEEPING))) {
+                      try { chatAbortControllerRef.current?.abort?.(); } catch (_) {}
+                      haltAllSkillBridgeAudio();
+                      vm.returnToSleep?.();
+                    }
+                    wasVideoPlayingRef.current = false;
+                    // Pressing play while a question is open means "skip it".
+                    if (checkPendingRef.current && !checkPendingRef.current.answer) {
+                      clearCheckPending();
+                      wasVideoPlayingRef.current = false;
+                    }
+                    voiceManagerRef.current?.setLecturePlaying?.(true);
+                  }}
+                  onSeeked={(e) => {
+                    const t = e.currentTarget.currentTime || 0;
+                    (videoScenesRef.current || []).forEach((sc, i) => {
+                      if (Number(sc.end) > t + 0.5) askedVideoChecksRef.current.delete(`${activeLanguageVideo?.id || ''}#${i}`);
+                    });
+                  }}
+                  onPause={() => voiceManagerRef.current?.setLecturePlaying?.(false)}
+                  onTimeUpdate={(e) => {
+                    handleVideoTimeForChecks(e.currentTarget.currentTime || 0);
+                    const t = Math.floor(e.currentTarget.currentTime || 0);
+                    setElapsedSeconds(t);
+                    elapsedSecondsRef.current = t;
+                    if (activeLesson?.id && t > 0 && t % 5 === 0) {
+                      saveLessonPlayback(activeLesson.id, 0, t);
+                    }
+                  }}
+                  onEnded={() => {
+                    voiceManagerRef.current?.setLecturePlaying?.(false);
+                    if (activeLesson?.id && !isLessonDone(activeLesson.id)) {
+                      markLessonCompleted(activeLesson.id);
+                    }
+                    if (!lessonVideoReady) return;
+                    const currentIdx = course.lessons.findIndex(l => l.id === activeLesson?.id);
+                    const nextLesson = course.lessons[currentIdx + 1];
+                    const currentModule = activeLesson?.moduleTitle || activeLesson?.chapterTitle || '';
+                    const nextModule = nextLesson?.moduleTitle || nextLesson?.chapterTitle || '';
+                    if (!nextLesson || currentModule !== nextModule) {
+                      setVoiceStatusText('🎉 Chapter complete! Preparing your assessment, please wait...');
+                      setLoadingQuiz(true);
+                      setTimeout(() => handleTakeChapterAssessmentRef.current?.(), 600);
+                    } else {
+                      setVoiceStatusText(`✅ Lesson completed! Advancing to: ${nextLesson.title}...`);
+                      autoPlayNextVideoRef.current = true;
+                      setTimeout(() => setActiveLessonId(nextLesson.id), 800);
+                    }
+                  }}
+                  className="w-full h-full object-contain bg-black"
+                >
+                  {(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl) && (
+                    <track
+                      kind="subtitles"
+                      src={api.getAuthenticatedVideoUrl(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl)}
+                      srcLang={activeLanguageVideo.language || selectedLanguageCode}
+                      label={currentLangObj.native || selectedLanguageCode.toUpperCase()}
+                      default
+                    />
+                  )}
+                </video>
+                {checkPending?.source === 'video' && (
+                  <VideoCheckOverlay checkState={checkPending} tutorName={aiTutorName} onSkip={skipCheckQuestion} />
+                )}
+              </>
+            )}
+          </div>
 
-                  {/* ARIA AI TUTOR Pill Badge & Call Hint */}
-                  <div className="mt-3 sm:mt-4 flex flex-col items-center gap-1.5 select-none">
-                    <button
-                      type="button"
-                      onClick={handleAvatarCall}
-                      className="px-4 py-1 rounded-full bg-[#131d2e] border border-[#2a3952] hover:border-[#ff8c21]/60 shadow-sm cursor-pointer transition flex items-center gap-1.5"
+          {/* Under the video: settings, then the lesson's parts */}
+          {playerMode === 'video' && (
+            <div className="shrink-0 w-full mx-auto space-y-3" style={{ maxWidth: 'calc((100vh - 230px) * 16 / 9)', minWidth: 'min(100%, 320px)' }}>
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-bold uppercase text-[10px] tracking-wide">{activeLanguageVideo?.language}</span>
+                  AI lesson video
+                </span>
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5">
+                    <span>Speed</span>
+                    <select
+                      value={videoPlaybackRate}
+                      onChange={(e) => {
+                        const rate = Number(e.target.value) || 1;
+                        setVideoPlaybackRate(rate);
+                        if (videoPlayerRef.current) videoPlayerRef.current.playbackRate = rate;
+                      }}
+                      className="h-7 bg-white border border-slate-200 rounded-lg px-1.5 text-xs font-semibold text-slate-800 cursor-pointer focus:outline-none focus:border-[#ff8c21]"
                     >
-                      <span className="h-2 w-2 rounded-full bg-[#ff8c21] animate-pulse" />
-                      <span className="text-xs sm:text-[13px] font-extrabold text-[#ff8c21] tracking-wider uppercase">
-                        {aiTutorName} AI TUTOR
-                      </span>
-                    </button>
-                    <span className="text-[10px] sm:text-[11px] text-slate-400 font-medium">
-                      Click avatar or say <strong className="text-slate-200">"{aiWakeWord}"</strong>
-                    </span>
-                  </div>
+                      <option value={0.75}>0.75×</option>
+                      <option value={1}>1×</option>
+                      <option value={1.25}>1.25×</option>
+                      <option value={1.5}>1.5×</option>
+                    </select>
+                  </label>
+                  {activeLanguageVideo?.srtUrl && (
+                    <a
+                      href={api.getAuthenticatedVideoUrl(activeLanguageVideo.srtUrl)}
+                      download={`${activeLanguageVideo.language}.srt`}
+                      className="font-semibold text-slate-600 hover:text-[#ff8c21] transition"
+                    >
+                      Subtitles (.srt)
+                    </a>
+                  )}
                 </div>
               </div>
 
-              {/* Subtitle Caption Overlay (only when using slide narration fallback) */}
-              {!videoStageActive && showCC && (
-                <div className="shrink-0 bg-[#040814]/90 backdrop-blur-md rounded-lg py-1.5 sm:py-2 px-3 sm:px-4 border border-white/10 mt-1.5 sm:mt-2 text-center">
-                  <p className="text-xs sm:text-sm text-white font-medium leading-relaxed italic truncate">
-                    {loadingExplanation && !explanation
-                      ? `${aiTutorName}: "${cleanForBoard(activeLesson?.title || 'Loading lesson...')}"`
-                      : (playing ? `${aiTutorName}: "${cleanForBoard(sentences[currentSentenceIdx]) || `Focusing on ${cleanForBoard(activeLesson?.title || 'the current topic')}`}"` : (checkPending ? `${aiTutorName}: "${checkPending.question}"` : 'Lecture paused.'))}
-                  </p>
+              {videoScenes.length > 1 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-3">
+                  <h3 className="px-1 pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">In this lesson</h3>
+                  <ol className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                    {videoScenes.map((sc, i) => {
+                      const start = Number(sc.start) || 0;
+                      const end = Number(sc.end) || start;
+                      const current = elapsedSeconds >= Math.floor(start) && (i === videoScenes.length - 1 || elapsedSeconds < Math.floor(end));
+                      const watched = !current && elapsedSeconds >= Math.floor(end);
+                      return (
+                        <li key={`${sc.beatIndex ?? i}`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const v = videoPlayerRef.current;
+                              if (!v) return;
+                              v.currentTime = start + 0.05;
+                              v.play?.().catch(() => {});
+                            }}
+                            title={sc.title || `Part ${i + 1}`}
+                            className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition border-0 cursor-pointer ${current ? 'bg-orange-50 ring-1 ring-[#ff8c21]/50' : 'bg-transparent hover:bg-slate-50'}`}
+                          >
+                            <span className={`h-6 w-6 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold ${current
+                              ? 'bg-[#ff8c21] text-white'
+                              : watched ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                              {watched ? '✓' : i + 1}
+                            </span>
+                            <span className={`min-w-0 flex-1 truncate text-[12.5px] ${current ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                              {sc.title || `Part ${i + 1}`}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">{fmtClock(start)}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
                 </div>
               )}
             </div>
-
-            {/* SLEEK DARK BLUE VIDEO PLAYER CONTROL BAR (only when using slide narration fallback) */}
-            {!videoStageActive && (
-            <div className="shrink-0 bg-[#081a38] text-white px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 border-t border-white/10 select-none">
-              {/* Left Controls: Play/Pause, Volume/Mute, Timestamp */}
-              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  className="text-white hover:text-[#ff8c21] transition cursor-pointer border-0 bg-transparent p-0 flex items-center justify-center"
-                  title={playing ? "Pause" : "Play"}
-                >
-                  {playing ? (
-                    <svg className="h-5 w-5 fill-current" viewBox="0 0 24 24">
-                      <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                    </svg>
-                  ) : (
-                    <svg className="h-5 w-5 fill-current" viewBox="0 0 24 24">
-                      <path d="M8 5v14l11-7z" />
-                    </svg>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMuted(v => !v)
-                    if (!muted) window.speechSynthesis.cancel()
-                  }}
-                  className="text-white hover:text-[#ff8c21] transition cursor-pointer border-0 bg-transparent p-0 flex items-center justify-center ml-1"
-                  title={muted ? "Unmute" : "Mute"}
-                >
-                  {muted ? (
-                    <svg className="h-5 w-5 fill-current text-slate-400" viewBox="0 0 24 24">
-                      <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73 4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
-                    </svg>
-                  ) : (
-                    <svg className="h-5 w-5 fill-current" viewBox="0 0 24 24">
-                      <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
-                    </svg>
-                  )}
-                </button>
-
-                <span className="text-xs font-mono font-medium text-slate-200 tracking-wider select-none ml-1">
-                  {formattedTimeString}
-                </span>
-              </div>
-
-              {/* Center Timeline Scrubber */}
-              <div
-                className="flex-1 min-w-[100px] max-w-md mx-2 h-2 bg-slate-700/80 rounded-full cursor-pointer relative overflow-hidden group flex items-center"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  const clickX = e.clientX - rect.left
-                  const pct = Math.max(0, Math.min(1, clickX / rect.width))
-                  const newSeconds = Math.round(pct * totalSeconds)
-                  const newIdx = Math.min(sentences.length - 1, Math.max(0, Math.floor(pct * sentences.length)))
-                  setElapsedSeconds(newSeconds)
-                  elapsedSecondsRef.current = newSeconds
-                  setCurrentSentenceIdx(newIdx)
-                  currentSentenceIdxRef.current = newIdx
-                  if (playing) {
-                    try {
-                      if (window._skillbridgeCurrentAudio) {
-                        window._skillbridgeCurrentAudio.pause();
-                        window._skillbridgeCurrentAudio.currentTime = 0;
-                        window._skillbridgeCurrentAudio = null;
-                      }
-                      window.speechSynthesis.cancel();
-                      preloadedAudioMap.current.clear();
-                    } catch (e) { }
-                    playingRef.current = false;
-                    setPlaying(false);
-                    setTimeout(() => {
-                      if (isMountedRef.current && !isManuallyPausedRef.current) {
-                        playingRef.current = true;
-                        setPlaying(true);
-                      }
-                    }, 60);
-                  }
-                }}
-              >
-                <div
-                  className="h-full bg-white rounded-full transition-all duration-150 group-hover:bg-[#ff8c21]"
-                  style={{ width: `${Math.min(100, Math.max(0, (elapsedSeconds / Math.max(1, totalSeconds)) * 100))}%` }}
-                />
-              </div>
-
-              {/* Right Controls: CC, Fullscreen, Assessment Button */}
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowCC(v => !v)}
-                  className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded border transition cursor-pointer ${showCC ? 'bg-white text-[#081a38] border-white' : 'bg-transparent text-slate-400 border-slate-600 hover:text-white'
-                    }`}
-                  title="Toggle Captions"
-                >
-                  CC
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleFullscreen}
-                  className="text-slate-200 hover:text-white transition cursor-pointer border-0 bg-transparent p-0 flex items-center justify-center"
-                  title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-                >
-                  {isFullscreen ? (
-                    <svg className="h-4 w-4 stroke-current fill-none" viewBox="0 0 24 24" strokeWidth="2.5">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5" />
-                    </svg>
-                  ) : (
-                    <svg className="h-4 w-4 stroke-current fill-none" viewBox="0 0 24 24" strokeWidth="2.5">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-5h-4m4 0v4m0-4l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
-                    </svg>
-                  )}
-                </button>
-              </div>
-            </div>
-            )}
-          </div>
+          )}
         </section>
 
-        {/* RIGHT COLUMN: Ask ARIA Chat Panel */}
+        {/* RIGHT: Ask ARIA */}
         {chatCollapsed ? (
-          <section className="hidden lg:flex bg-white rounded-2xl border border-slate-200/80 shadow-xs h-full min-h-0 overflow-hidden flex-col items-center py-3 gap-3">
+          <aside className="hidden lg:flex bg-white rounded-2xl border border-slate-200 h-full min-h-0 flex-col items-center py-3 gap-3">
             <button
               type="button"
               onClick={() => setChatCollapsed(false)}
-              className="flex flex-col items-center gap-2 px-1 py-2 text-[#0f1b2d] hover:text-[#ff8c21] transition cursor-pointer border-0 bg-transparent"
+              className="flex flex-col items-center gap-2 px-1 py-1 text-slate-600 hover:text-[#ff8c21] transition cursor-pointer border-0 bg-transparent"
               title={`Open Ask ${aiTutorName}`}
             >
-              <svg className="h-5 w-5 stroke-current fill-none" viewBox="0 0 24 24" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-              <span className="text-[9px] font-extrabold tracking-wide [writing-mode:vertical-rl] rotate-180">Ask {aiTutorName}</span>
+              <span className={`h-10 w-10 rounded-full overflow-hidden bg-slate-800 ring-2 ${ariaTalking ? 'ring-[#ff8c21]' : ariaListening ? 'ring-emerald-500' : 'ring-slate-200'}`}>
+                <LipSyncAvatar
+                  character={(aiVoiceConfig?.gender || '').toLowerCase() === 'male' ? 'male' : 'female'}
+                  isSpeaking={ariaTalking}
+                  audioElement={typeof window !== 'undefined' ? window._skillbridgeCurrentAudio : null}
+                  size={40}
+                  className="w-full h-full object-cover"
+                />
+              </span>
+              <span className="text-[10px] font-bold tracking-wide [writing-mode:vertical-rl] rotate-180">Ask {aiTutorName}</span>
             </button>
-          </section>
+          </aside>
         ) : (
-          <section className="bg-white rounded-2xl border border-slate-200/80 p-3 sm:p-3.5 pb-2 sm:pb-2.5 shadow-xs flex flex-col justify-between min-h-[260px] lg:h-full lg:min-h-0 overflow-hidden">
-            {/* Header */}
-            <div className="shrink-0 flex items-center justify-between border-b border-slate-100 pb-2 sm:pb-2.5">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <svg className="h-4.5 w-4.5 sm:h-5 sm:w-5 stroke-[#ff8c21] fill-none shrink-0" viewBox="0 0 24 24" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          <aside className="bg-white rounded-2xl border border-slate-200 flex flex-col min-h-[340px] lg:h-full lg:min-h-0 overflow-hidden">
+            {/* Tutor header: avatar (tap to talk), name, state, mic toggle */}
+            <div className="shrink-0 px-3.5 py-3 border-b border-slate-100 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleAvatarCall}
+                title={`Talk to ${aiTutorName} (or say "${aiWakeWord}")`}
+                className={`relative h-11 w-11 shrink-0 rounded-full overflow-hidden bg-slate-800 cursor-pointer border-0 p-0 ring-2 transition ${ariaTalking ? 'ring-[#ff8c21]' : ariaListening ? 'ring-emerald-500' : 'ring-slate-200 hover:ring-[#ff8c21]/60'}`}
+              >
+                <LipSyncAvatar
+                  character={(aiVoiceConfig?.gender || '').toLowerCase() === 'male' ? 'male' : 'female'}
+                  isSpeaking={ariaTalking}
+                  audioElement={typeof window !== 'undefined' ? window._skillbridgeCurrentAudio : null}
+                  size={44}
+                  className="w-full h-full object-cover pointer-events-none"
+                />
+              </button>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm font-bold text-slate-900 leading-tight">Ask {aiTutorName}</h3>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {ariaTalking ? 'Speaking…' : ariaListening ? 'Listening…' : chatLoading ? 'Thinking…' : <>Tap the avatar or say “{aiWakeWord}”</>}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHandsFreeVoice(v => !v)}
+                className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center border transition cursor-pointer ${handsFreeVoice
+                  ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                  : 'bg-slate-50 text-slate-400 border-slate-200'
+                  }`}
+                title={handsFreeVoice ? 'Voice on: tap to turn the microphone off' : 'Voice off: tap to turn the microphone on'}
+                aria-pressed={handsFreeVoice}
+              >
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3" />
+                  {!handsFreeVoice && <path d="M3 3l18 18" />}
                 </svg>
-                <h3 className="text-xs sm:text-sm font-bold text-[#0f1b2d]">Ask {aiTutorName}</h3>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setHandsFreeVoice(v => !v)}
-                  className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-extrabold border transition cursor-pointer ${handsFreeVoice
-                    ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30 shadow-2xs'
-                    : 'bg-slate-100 text-slate-400 border-slate-200'
-                    }`}
-                  title="Toggle Always-Listening Voice Assistant"
-                >
-                  <span className={`h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full ${handsFreeVoice ? 'bg-emerald-500 animate-ping' : 'bg-slate-400'}`} />
-                  {handsFreeVoice ? 'Always-On' : 'Mic Off'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChatCollapsed(true)}
-                  className="hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition cursor-pointer bg-transparent"
-                  title={`Minimize Ask ${aiTutorName}`}
-                >
-                  <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
-                    <path d="M4 10.75A.75.75 0 0 1 4.75 10h10.5a.75.75 0 0 1 0 1.5H4.75a.75.75 0 0 1-.75-.75Z" />
-                  </svg>
-                </button>
-              </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatCollapsed(true)}
+                className="hidden lg:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition cursor-pointer bg-transparent"
+                title={`Hide Ask ${aiTutorName}`}
+              >
+                <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                  <path d="M4 10.75A.75.75 0 0 1 4.75 10h10.5a.75.75 0 0 1 0 1.5H4.75a.75.75 0 0 1-.75-.75Z" />
+                </svg>
+              </button>
             </div>
 
-            {/* Chat Messages Feed */}
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 sm:space-y-3 my-1.5 sm:my-2 pr-0.5 no-scrollbar">
+            {/* Messages */}
+            <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-3.5 py-3 space-y-2.5">
+              {chatMessages.length === 0 && !chatLoading && (
+                <div className="h-full flex flex-col items-center justify-center text-center px-4 text-slate-400">
+                  <span className="text-2xl mb-2" aria-hidden="true">💬</span>
+                  <p className="text-xs">Questions about this lesson? Ask {aiTutorName} here.</p>
+                </div>
+              )}
               {chatMessages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  className={`flex items-start gap-2.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
-                  {msg.sender === 'aria' && (
-                    <div className="relative h-8 w-8 rounded-full bg-[#182337] border border-[#ff8c21] overflow-hidden shrink-0 mt-0.5 shadow-xs select-none flex items-center justify-center text-xs">
-                      <img
-                        src={`/avatars/${(aiVoiceConfig?.gender || '').toLowerCase() === 'male' ? 'male' : 'female'}/base.png`}
-                        alt="Course Tutor"
-                        className="w-full h-full object-cover relative z-10"
-                        onError={(e) => { e.target.style.display = 'none'; }}
-                      />
-                      <span className="absolute z-0 select-none">🎓</span>
-                    </div>
-                  )}
-
+                <div key={idx} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`rounded-[18px] px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed max-w-[85%] font-normal shadow-2xs border ${msg.sender === 'user'
-                      ? 'bg-[#f0f4f9] text-[#1e293b] border-slate-200/60'
-                      : 'bg-[#f0f4f9] text-[#1e293b] border-slate-200/60'
+                    className={`rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed max-w-[88%] whitespace-pre-line ${msg.sender === 'user'
+                      ? 'bg-[#2563eb] text-white rounded-br-md'
+                      : 'bg-slate-100 text-slate-800 rounded-bl-md'
                       }`}
                   >
                     {msg.text}
                   </div>
-
-                  {msg.sender === 'user' && (
-                    <div className="h-8 w-8 rounded-full bg-white border border-slate-300 text-sm flex items-center justify-center shrink-0 mt-0.5 shadow-xs" title="You">
-                      👤
-                    </div>
-                  )}
                 </div>
               ))}
               {chatLoading && (
-                <div className="flex gap-2 items-center text-slate-400 text-xs pl-1">
-                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#ff8c21]/20 border-t-[#ff8c21]" />
-                  {aiTutorName} is typing...
+                <div className="flex justify-start">
+                  <div className="rounded-2xl rounded-bl-md bg-slate-100 px-3.5 py-2.5 flex items-center gap-1" aria-label={`${aiTutorName} is typing`}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce [animation-delay:0.15s]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce [animation-delay:0.3s]" />
+                  </div>
                 </div>
               )}
               <div ref={chatEndRef} />
             </div>
 
-            {/* Bottom Chat Input Form - Clean Full Width without manual mic */}
-            <form onSubmit={handleSendChat} className="shrink-0 flex items-center gap-1.5 sm:gap-2 border-t border-slate-100 pt-2 pb-0.5">
+            {/* Input */}
+            <form onSubmit={handleSendChat} className="shrink-0 flex items-center gap-2 border-t border-slate-100 p-3">
               <input
+                ref={chatInputRef}
                 type="text"
-                placeholder={`Ask ${aiTutorName} anything...`}
+                placeholder={`Ask ${aiTutorName} anything…`}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                className="flex-1 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5 sm:py-2 text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#ff8c21] focus:outline-none transition shadow-2xs"
+                className="flex-1 h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-[13px] text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#ff8c21] focus:ring-2 focus:ring-[#ff8c21]/20 focus:outline-none transition"
               />
-
               <button
                 type="submit"
                 disabled={!chatInput.trim() || chatLoading}
-                className="h-8 w-8 sm:h-8.5 sm:w-8.5 shrink-0 grid place-items-center rounded-xl bg-[#ff8c21] hover:bg-[#e87a15] text-white border-0 cursor-pointer disabled:opacity-40 shadow-xs transition font-bold text-xs"
-                title="Send Message"
+                className="h-10 w-10 shrink-0 grid place-items-center rounded-xl bg-[#ff8c21] hover:bg-[#e87a15] text-white border-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition"
+                title="Send"
               >
-                ➔
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
               </button>
             </form>
-          </section>
+          </aside>
         )}
       </main>
-
-      {/* Full-Screen High-Resolution PPT Diagram Lightbox Modal */}
-      {enlargedVisual && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-4 select-none animate-fadeIn cursor-pointer"
-          onClick={() => setEnlargedVisual(null)}
-        >
-          <div className="relative max-w-5xl max-h-[90vh] flex flex-col items-center" onClick={e => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => setEnlargedVisual(null)}
-              className="absolute -top-10 right-0 text-white hover:text-[#ff8c21] text-xs sm:text-sm font-bold bg-slate-900/90 px-3 py-1 rounded-full border border-slate-700 cursor-pointer shadow-lg flex items-center gap-1.5 transition"
-            >
-              <span>✕</span>
-              <span>Close View</span>
-            </button>
-            <img
-              src={enlargedVisual.dataUrl || enlargedVisual.url}
-              alt={enlargedVisual.descr || 'Enlarged PPT Diagram'}
-              className="max-h-[76vh] w-auto max-w-full object-contain rounded-2xl shadow-2xl border-2 border-slate-700 bg-slate-950 p-2"
-            />
-            <div className="mt-3 px-4 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-xs text-white font-medium text-center shadow-lg max-w-2xl truncate">
-              <span className="font-bold text-[#ff8c21]">Slide {enlargedVisual.sourceSlide}:</span> {enlargedVisual.purpose || enlargedVisual.descr || enlargedVisual.name || 'Visual Reference'}
-            </div>
-          </div>
-        </div>
-      )}
-
     </div>
   )
 }

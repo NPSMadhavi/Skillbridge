@@ -6,8 +6,32 @@ import { authenticateToken, requireRole } from '../middleware/auth.js';
 import videoGenerationService from '../services/videoGenerationService.js';
 import aiConfig from '../config/aiConfig.js';
 import { generateLessonVideosForCourse } from './courses.js';
+import videoJobStore from '../services/videoJobStore.js';
 
 const router = express.Router();
+
+const ADMIN_ROLES = ['ADMIN', 'SUPERADMIN', 'SUPER_ADMIN'];
+const isAdmin = (req) => ADMIN_ROLES.includes(String(req.user?.role || '').toUpperCase());
+/** Students see a video only when it is published and approved; admins see every video. */
+const visibleTo = (req, row) => isAdmin(req) || (row.isPublished !== false && String(row.approvalStatus || 'APPROVED') === 'APPROVED');
+
+/**
+ * Stream / subtitle access: the course must exist in the caller's own company database (tenant
+ * boundary), and a student may only open a published, approved video. Answers 404 otherwise, so
+ * nothing is revealed about videos the caller may not see.
+ */
+async function canOpenVideo(req, courseId, videoId) {
+  const targetPrisma = req.prisma || prisma;
+  const course = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { id: true } }).catch(() => null);
+  if (!course) return false;
+  if (isAdmin(req)) return true;
+  try {
+    const row = await videoJobStore.getOutput(targetPrisma, videoId);
+    return !row || visibleTo(req, row); // no record: a video made before records existed
+  } catch (_) {
+    return true; // no VideoOutput table on this tenant yet
+  }
+}
 
 function parseCurriculum(raw) {
   if (!raw) return {};
@@ -138,30 +162,55 @@ router.get('/courses/:courseId/videos', authenticateToken, async (req, res) => {
 
     const { outputs, videoGeneration } = collectPublishedVideoOutputs(course);
 
-    // Merge with VideoOutput table records if the table exists on this tenant DB
+    // VideoOutput records are authoritative (approval, publish state); the curriculum list
+    // covers videos made before the records existed.
     let dbOutputs = [];
     try {
-      dbOutputs = await targetPrisma.videoOutput.findMany({
-        where: { courseId: course.id, isPublished: true },
-        orderBy: [{ lessonNumber: 'asc' }, { languageCode: 'asc' }],
-      });
-    } catch (_) {}
+      dbOutputs = await videoJobStore.listOutputs(targetPrisma, course.id);
+    } catch (_) { /* no VideoOutput table on this tenant yet */ }
+    const keyOf = (v) => `${v.languageCode}::${v.lessonId == null ? 'course' : String(v.lessonId)}`;
+    const recorded = new Map(dbOutputs.map((row) => [keyOf(row), row]));
 
-    const merged = [...dbOutputs];
-    const seenIds = new Set(merged.map(v => `${v.languageCode}::${v.lessonId || 'course'}`));
+    const merged = [];
     for (const out of outputs) {
-      const k = `${out.languageCode}::${out.lessonId || 'course'}`;
-      if (!seenIds.has(k)) {
-        seenIds.add(k);
+      const row = recorded.get(keyOf(out));
+      if (row) {
+        recorded.delete(keyOf(out));
+        if (!visibleTo(req, row)) continue;
+        merged.push({
+          ...out,
+          lessonId: row.lessonId ?? out.lessonId,
+          scenes: Array.isArray(row.scenes) && row.scenes.length ? row.scenes : out.scenes,
+          durationSec: row.durationSec ?? out.durationSec,
+          ...(isAdmin(req) ? { approvalStatus: row.approvalStatus, isPublished: row.isPublished, approvedAt: row.approvedAt } : {}),
+        });
+      } else {
         merged.push(out);
       }
+    }
+    // Records whose curriculum entry is gone (e.g. curriculum rewritten): still listed.
+    for (const row of recorded.values()) {
+      if (!visibleTo(req, row)) continue;
+      merged.push({
+        id: row.id,
+        courseId: course.id,
+        lessonId: row.lessonId,
+        lessonNumber: row.lessonNumber,
+        languageCode: row.languageCode,
+        videoUrl: row.videoUrl,
+        subtitleUrl: row.subtitleUrl,
+        durationSec: row.durationSec,
+        scenes: Array.isArray(row.scenes) ? row.scenes : null,
+        isPublished: row.isPublished,
+        ...(isAdmin(req) ? { approvalStatus: row.approvalStatus } : {}),
+      });
     }
 
     return res.json({
       courseId: course.id,
       videos: merged,
       // running=false with an in-progress status means the run was interrupted (backend restart).
-      videoGeneration: videoGenerationService.describeVideoGeneration(course.id, videoGeneration),
+      videoGeneration: videoGenerationService.describeVideoGeneration(course.id, videoGeneration, { admin: isAdmin(req) }),
     });
   } catch (err) {
     console.error('[Videos] Failed to fetch course videos:', err.message);
@@ -180,6 +229,13 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
     if (!course) {
       return res.status(404).json({ error: 'Course not found.' });
     }
+    // Another backend on this database is already generating this course: do not start a second run.
+    try {
+      const elsewhere = await videoJobStore.liveRunElsewhere(targetPrisma, course.id);
+      if (elsewhere) {
+        return res.status(409).json({ error: 'Videos for this course are already being generated. Wait for that run to finish, or cancel it first.' });
+      }
+    } catch (_) { /* no run table on this tenant yet */ }
     const prevStatus = String(parseCurriculum(course.curriculum)?.videoGeneration?.status || '').toUpperCase();
     // After a finished run, Generate means "regenerate everything"; otherwise continue where it stopped.
     const resume = prevStatus !== 'COMPLETED';
@@ -196,12 +252,186 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
     });
 
     setImmediate(() => {
-      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, lessonIds, tenantCode: req.tenantCode, resume })
+      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, lessonIds, tenantCode: req.tenantCode, resume, trigger: 'admin' })
         .catch((bgErr) => console.warn(`[VideoProject] Background generation failed for ${course.id}:`, bgErr.message));
     });
   } catch (err) {
     console.error('[VideoProject] Error queuing video project:', err.message);
-    return res.status(500).json({ error: err.message || 'Failed to queue video project.' });
+    return res.status(500).json({ error: 'Failed to queue video project.' });
+  }
+});
+
+// Admin: everything the video dashboard shows for one course: settings in force, the live run,
+// the latest run's lesson x language tasks, and every video with its review state.
+router.get('/courses/:courseId/video-dashboard', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const targetPrisma = req.prisma || prisma;
+    const course = await targetPrisma.course.findUnique({
+      where: { id: req.params.courseId },
+      select: { id: true, title: true, curriculum: true },
+    });
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    const curr = parseCurriculum(course.curriculum);
+    const lessons = (Array.isArray(curr.lessons) ? curr.lessons : []).map((l, i) => ({
+      id: l.id, number: i + 1, title: l.title || `Lesson ${i + 1}`,
+      hasLecture: Boolean(l.lectureBeats?.[aiConfig.lecture.baseLanguage]?.length),
+      lectureStyle: l.lectureStyles?.[aiConfig.lecture.baseLanguage] || null,
+    }));
+    let run = null;
+    let records = [];
+    try {
+      run = await videoJobStore.latestRun(targetPrisma, course.id);
+      records = await videoJobStore.listOutputs(targetPrisma, course.id);
+    } catch (_) { /* no video tables on this tenant yet */ }
+    const recorded = new Map(records.map((r) => [r.id, r]));
+    const { outputs } = collectPublishedVideoOutputs(course);
+    // Videos made before records existed: listed as live (approved, published), no record yet.
+    const videos = [
+      ...records.map((r) => ({ ...r, recorded: true })),
+      ...outputs.filter((o) => !recorded.has(o.id)).map((o) => ({ ...o, approvalStatus: 'APPROVED', isPublished: true, recorded: false })),
+    ].map((v) => {
+      const out = (curr.videoGeneration?.outputs || []).find((o) => o.id === v.id) || {};
+      return {
+        id: v.id,
+        lessonId: v.lessonId == null ? null : String(v.lessonId),
+        lessonNumber: v.lessonNumber ?? out.lessonNumber ?? null,
+        languageCode: v.languageCode,
+        videoUrl: v.videoUrl || `/api/v1/videos/${v.id}/stream`,
+        subtitleUrl: v.hasSubtitles || out.hasSubtitles ? (v.subtitleUrl || `/api/v1/videos/${v.id}/subtitles`) : null,
+        durationSec: v.durationSec ?? out.durationSec ?? null,
+        scenes: Array.isArray(v.scenes) && v.scenes.length ? v.scenes : (out.scenes || []),
+        resolution: out.resolution || null,
+        avatar: Boolean(out.avatar),
+        approvalStatus: v.approvalStatus || 'APPROVED',
+        isPublished: v.isPublished !== false,
+        approvedAt: v.approvedAt || null,
+        updatedAt: v.updatedAt || out.createdAt || null,
+        recorded: v.recorded,
+      };
+    });
+    res.json({
+      courseId: course.id,
+      title: course.title,
+      settings: {
+        languages: aiConfig.video.languages,
+        baseLanguage: aiConfig.lecture.baseLanguage,
+        lectureStyle: aiConfig.lecture.style,
+        layout: aiConfig.video.layout,
+        avatar: aiConfig.video.avatar.enabled,
+        resolution: aiConfig.video.resolution,
+        fps: aiConfig.video.fps,
+        requireApproval: aiConfig.video.requireApproval,
+        autoGenerate: aiConfig.video.autoGenerate,
+      },
+      live: videoGenerationService.describeVideoGeneration(course.id, curr.videoGeneration || null, { admin: true }),
+      run: run && {
+        id: run.id, status: run.status, progress: run.progress, error: run.error, trigger: run.trigger,
+        languages: run.languages, lessonsTotal: run.lessonsTotal, currentLessonId: run.currentLessonId,
+        startedAt: run.startedAt, finishedAt: run.finishedAt, heartbeatAt: run.heartbeatAt,
+        tasks: run.tasks.map((t) => ({ ...t, lessonId: t.lessonId == null ? null : String(t.lessonId) })),
+      },
+      lessons,
+      videos,
+    });
+  } catch (err) {
+    console.error('[Videos] Dashboard error:', err.message);
+    res.status(500).json({ error: 'Could not load the video dashboard.' });
+  }
+});
+
+// Admin review of one video: { action: approve | reject | publish | unpublish }.
+router.post('/videos/:videoId/review', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const targetPrisma = req.prisma || prisma;
+    const action = String(req.body?.action || '').toLowerCase();
+    if (!['approve', 'reject', 'publish', 'unpublish'].includes(action)) {
+      return res.status(400).json({ error: 'Action must be approve, reject, publish or unpublish.' });
+    }
+    const videoId = req.params.videoId;
+    const { courseId } = parseVideoId(videoId);
+    const course = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { id: true, curriculum: true } });
+    if (!course) return res.status(404).json({ error: 'Video not found.' });
+
+    let row = await videoJobStore.getOutput(targetPrisma, videoId);
+    if (!row) {
+      // A video made before records existed: create its record (it was live) before changing it.
+      const out = collectPublishedVideoOutputs(course).outputs.find((o) => o.id === videoId);
+      if (!out) return res.status(404).json({ error: 'Video not found.' });
+      const { languageCode, lessonId } = parseVideoId(videoId);
+      const dir = lessonId
+        ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
+        : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
+      await videoJobStore.saveOutput(targetPrisma, {
+        ...out,
+        courseId,
+        approvalStatus: 'APPROVED',
+        filePath: path.join(dir, 'lesson.mp4'),
+        hasSubtitles: fs.existsSync(path.join(dir, `${languageCode}.srt`)) || fs.existsSync(path.join(dir, `${languageCode}.vtt`)),
+      });
+    }
+    row = await videoJobStore.setOutputState(targetPrisma, videoId, action, req.user?.id ? String(req.user.id) : null);
+    console.log(`[Videos] ${action} ${videoId} by ${req.user?.id || 'admin'}`);
+    res.json({ video: row });
+  } catch (err) {
+    console.error('[Videos] Review error:', err.message);
+    res.status(500).json({ error: 'Could not update the video.' });
+  }
+});
+
+// Admin: stop the course's video run (here or on another backend). Videos already made are kept.
+router.post('/courses/:courseId/videos/cancel', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const targetPrisma = req.prisma || prisma;
+    const course = await targetPrisma.course.findUnique({ where: { id: req.params.courseId }, select: { id: true, curriculum: true } });
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    const curr = parseCurriculum(course.curriculum);
+    videoGenerationService.cancelCoursePoll(course.id, { engineJobId: curr.videoGeneration?.currentJobId });
+    try { await videoJobStore.cancelRuns(targetPrisma, course.id, 'Cancelled by an admin'); } catch (_) { /* no run table */ }
+    await videoGenerationService.updateCourseVideoState(targetPrisma, course.id, {
+      status: 'CANCELLED', currentJobId: null, currentLessonId: null, currentLessonTitle: null,
+    });
+    res.json({ status: 'CANCELLED' });
+  } catch (err) {
+    console.error('[Videos] Cancel error:', err.message);
+    res.status(500).json({ error: 'Could not cancel the run.' });
+  }
+});
+
+// Admin: make again only the lesson videos that failed in the latest run (other videos are kept).
+router.post('/courses/:courseId/videos/retry-failed', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    const targetPrisma = req.prisma || prisma;
+    const course = await targetPrisma.course.findUnique({ where: { id: req.params.courseId }, select: { id: true, curriculum: true } });
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    try {
+      if (await videoJobStore.liveRunElsewhere(targetPrisma, course.id)) {
+        return res.status(409).json({ error: 'Videos for this course are already being generated.' });
+      }
+    } catch (_) { /* no run table */ }
+    if (videoGenerationService.isCourseVideoRunning(course.id)) {
+      return res.status(409).json({ error: 'Videos for this course are already being generated.' });
+    }
+    const curr = parseCurriculum(course.curriculum);
+    let failed = [];
+    try {
+      const run = await videoJobStore.latestRun(targetPrisma, course.id);
+      failed = (run?.tasks || []).filter((t) => ['FAILED', 'CANCELLED'].includes(String(t.status).toUpperCase()));
+    } catch (_) { /* no run table */ }
+    if (!failed.length) {
+      failed = (curr.videoGeneration?.failedLessons || []).flatMap((f) => (f.languages || []).map((l) => ({ lessonId: f.lessonId, languageCode: l })));
+    }
+    if (!failed.length) return res.status(400).json({ error: 'No failed lesson videos to retry.' });
+    const lessonIds = [...new Set(failed.map((t) => String(t.lessonId)))];
+    const languages = [...new Set(failed.map((t) => String(t.languageCode).toLowerCase()))];
+    res.status(202).json({ status: 'QUEUED', lessonIds, languages });
+    setImmediate(() => {
+      // resume: lesson + language pairs that already have a video are skipped.
+      generateLessonVideosForCourse({ targetPrisma, courseId: course.id, languages, lessonIds, tenantCode: req.tenantCode, resume: true, trigger: 'retry' })
+        .catch((err) => console.warn(`[Videos] Retry of failed videos for ${course.id} failed:`, err.message));
+    });
+  } catch (err) {
+    console.error('[Videos] Retry-failed error:', err.message);
+    res.status(500).json({ error: 'Could not retry the failed videos.' });
   }
 });
 
@@ -209,6 +439,9 @@ router.post('/courses/:courseId/video-projects', authenticateToken, requireRole(
 router.get('/videos/:videoId/stream', authenticateToken, async (req, res) => {
   try {
     const { courseId, languageCode, lessonId } = parseVideoId(req.params.videoId);
+    if (!(await canOpenVideo(req, courseId, req.params.videoId))) {
+      return res.status(404).json({ error: 'Video not found.' });
+    }
     const langDir = lessonId
       ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
       : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
@@ -256,6 +489,9 @@ router.get('/videos/:videoId/stream', authenticateToken, async (req, res) => {
 router.get('/videos/:videoId/subtitles', authenticateToken, async (req, res) => {
   try {
     const { courseId, languageCode, lessonId } = parseVideoId(req.params.videoId);
+    if (!(await canOpenVideo(req, courseId, req.params.videoId))) {
+      return res.status(404).json({ error: 'Subtitles not found.' });
+    }
     const langDir = lessonId
       ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
       : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
@@ -316,6 +552,7 @@ router.post('/videos/:videoId/retry', authenticateToken, requireRole(['ADMIN']),
         languages,
         lessonIds: lessonId ? [lessonId] : null,
         tenantCode: req.tenantCode,
+        trigger: 'retry',
       }).catch((err) => console.warn(`[Videos] Retry failed for ${req.params.videoId}:`, err.message));
     });
   } catch (err) {

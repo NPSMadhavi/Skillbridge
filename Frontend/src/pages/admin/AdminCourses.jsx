@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'react-toastify'
 import { api } from '../../services/api'
+import VideoDashboard from '../../components/admin/VideoDashboard'
 
 const AdminCourses = () => {
   const [coursesList, setCoursesList] = useState([])
@@ -36,6 +37,8 @@ const AdminCourses = () => {
 
   // Lesson video generation state (one slides + voice video per lesson)
   const [videoStatus, setVideoStatus] = useState(null)
+  // Full-screen video dashboard (run, review, preview, coverage) for this course id.
+  const [videoDashboardCourseId, setVideoDashboardCourseId] = useState(null)
   const [videoGenerating, setVideoGenerating] = useState(false)
   // Languages come from the backend (VIDEO_LANGUAGES + what the video engine supports).
   const [availableVideoLanguages, setAvailableVideoLanguages] = useState([])
@@ -906,7 +909,8 @@ const AdminCourses = () => {
                             </div>
                             <p className="text-[10px] text-muted">
                               {videoStatus?.lessonsTotal
-                                ? `Lesson ${Math.min((videoStatus.lessonsDone || 0) + 1, videoStatus.lessonsTotal)} of ${videoStatus.lessonsTotal}`
+                                ? (videoStatus.passesTotal > 1 ? `Step ${videoStatus.pass || 1} of ${videoStatus.passesTotal} (${(videoStatus.passLanguages || []).map((l) => String(l).toUpperCase()).join(', ')}) · ` : '')
+                                  + `Lesson ${Math.min((videoStatus.lessonsDone || 0) + 1, videoStatus.lessonsTotal)} of ${videoStatus.lessonsTotal}`
                                   + (videoStatus.currentLessonTitle ? ` · ${videoStatus.currentLessonTitle}` : '')
                                   + ` · ${st.replace(/_/g, ' ').toLowerCase()}`
                                   + (videoStatus.stageLanguage ? ` (${String(videoStatus.stageLanguage).toUpperCase()})` : '')
@@ -975,6 +979,13 @@ const AdminCourses = () => {
                           })}
                         </div>
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setVideoDashboardCourseId(viewingCourse.id)}
+                            className="cursor-pointer rounded-lg border border-line bg-ink px-2.5 py-1 text-[11px] font-semibold text-fg hover:border-orange/50 transition"
+                          >
+                            Manage videos
+                          </button>
                           {videoStatus?.status && videoStatus.status !== 'NOT_STARTED' && (
                             <button
                               type="button"
@@ -1068,8 +1079,9 @@ const AdminCourses = () => {
         document.body
       )}
 
-
-
+      {videoDashboardCourseId && (
+        <VideoDashboard courseId={videoDashboardCourseId} onClose={() => setVideoDashboardCourseId(null)} />
+      )}
     </div>
   )
 }

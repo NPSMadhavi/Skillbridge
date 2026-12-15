@@ -1248,6 +1248,55 @@ export const api = {
     return res.json();
   },
 
+  // Admin video dashboard: settings, live run, lesson x language tasks, videos with review state.
+  getVideoDashboard: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/video-dashboard`, { method: 'GET', headers: getHeaders(false) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to load the video dashboard.');
+    }
+    return res.json();
+  },
+
+  // action: approve | reject | publish | unpublish
+  reviewVideo: async (videoId, action) => {
+    const res = await fetch(`${API_BASE_URL}/videos/${encodeURIComponent(videoId)}/review`, {
+      method: 'POST', headers: getHeaders(true), body: JSON.stringify({ action }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to update the video.');
+    }
+    return res.json();
+  },
+
+  cancelVideoRun: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/videos/cancel`, { method: 'POST', headers: getHeaders(true) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to cancel the run.');
+    }
+    return res.json();
+  },
+
+  retryFailedVideos: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/videos/retry-failed`, { method: 'POST', headers: getHeaders(true) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to retry the failed videos.');
+    }
+    return res.json();
+  },
+
+  getVideoCoverage: async (courseId) => {
+    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/video-coverage`, { method: 'GET', headers: getHeaders(false) });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to load the coverage report.');
+    }
+    return res.json();
+  },
+
   deleteCourseVideos: async (courseId) => {
     const res = await fetch(`${API_BASE_URL}/courses/${courseId}/videos`, {
       method: 'DELETE',

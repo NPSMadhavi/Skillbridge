@@ -410,9 +410,21 @@ const server = app.listen(PORT, async () => {
   }
 });
 
+// On a nodemon reload the new process can start before the old one has released the port.
+// Without a retry the listen fails, nothing keeps the process alive and it exits "cleanly", so
+// the backend stays down until the next file change. Retry for a while before giving up.
+const LISTEN_RETRY_MS = 1000;
+const LISTEN_MAX_RETRIES = 30;
+let listenRetries = 0;
 server.on('error', (err) => {
   console.error('[SERVER LISTEN ERROR]', err.message || err);
   if (err.code === 'EADDRINUSE') {
+    if (!isPassenger && listenRetries < LISTEN_MAX_RETRIES) {
+      listenRetries += 1;
+      console.warn(`[SERVER LISTEN ERROR] Port ${PORT} is still in use; retrying (${listenRetries}/${LISTEN_MAX_RETRIES})...`);
+      setTimeout(() => server.listen(PORT), LISTEN_RETRY_MS);
+      return;
+    }
     console.error(`[SERVER LISTEN ERROR] Port or socket ${PORT} is already in use.`);
   }
 });

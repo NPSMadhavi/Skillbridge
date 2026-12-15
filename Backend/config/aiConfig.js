@@ -70,10 +70,22 @@ function buildConfig() {
     // Changing LECTURE_STYLE makes every lesson regenerate its cached lecture once.
     lecture: {
       promptFile: str('TEACHER_LECTURE_PROMPT_FILE', 'prompts/teacher-lecture.md'),
-      style: str('LECTURE_STYLE', 'beats-v1'),
+      // beats-v2: classroom-teacher prompt (hook, teach, watch out, takeaway, check question;
+      // short sentences; on-screen bullets in spoken order). Bumping it regenerates lesson beats.
+      style: str('LECTURE_STYLE', 'beats-v2'),
       minBeats: Math.max(1, int('LECTURE_MIN_BEATS', 3)),
       maxBeats: Math.max(1, int('LECTURE_MAX_BEATS', 5)),
+      // Words per beat narration: at about 140 spoken words a minute, 70 to 110 words is 30 to
+      // 47 seconds, enough for 2 to 4 pictures (one per 3.5 s at most) without empty stretches.
+      narrationMinWords: Math.max(20, int('LECTURE_NARRATION_MIN_WORDS', 70)),
+      narrationMaxWords: Math.max(30, int('LECTURE_NARRATION_MAX_WORDS', 110)),
+      // Longest spoken sentence. About 16 words is ~84 characters in English, one caption; the
+      // translations run longer and are split at word boundaries by the caption splitter.
+      sentenceMaxWords: Math.max(8, int('LECTURE_SENTENCE_MAX_WORDS', 16)),
       sourceChars: int('LECTURE_SOURCE_CHARS', 6000),
+      // Admin coverage report: a slide is flagged when its lecture mentions fewer than this
+      // share (percent) of the slide's key words.
+      coverageMinPercent: Math.min(100, Math.max(0, int('LECTURE_COVERAGE_MIN_PERCENT', 30))),
       // Language the lecture beats are written in (other languages are translations of it).
       baseLanguage: str('LECTURE_BASE_LANGUAGE', 'en').toLowerCase(),
     },
@@ -83,8 +95,18 @@ function buildConfig() {
       autoGenerate: bool('AUTO_GENERATE_COURSE_VIDEO', true),
       languages: str('VIDEO_LANGUAGES', 'en,te,ta,bn,hi')
         .split(',').map((l) => l.trim().toLowerCase()).filter(Boolean),
-      // slides + ARIA's voice + subtitles. The avatar engine is not installed on the server.
-      layout: str('VIDEO_LAYOUT', 'slides_with_audio'),
+      // Presenter avatar (MuseTalk), off by default: lessons are pictures + ARIA's voice + subtitles.
+      // When on, the engine checks the avatar service first and renders without it if it is not
+      // ready, so turning it on never stops videos from being made.
+      avatar: {
+        enabled: bool('VIDEO_AVATAR_ENABLED', false),
+        // pip = small presenter in the corner over the illustrated pictures (recommended);
+        // avatar_with_slides / fullscreen_avatar = presenter beside / instead of plain slides.
+        layout: ['pip', 'avatar_with_slides', 'fullscreen_avatar'].includes(str('VIDEO_AVATAR_LAYOUT', 'pip'))
+          ? str('VIDEO_AVATAR_LAYOUT', 'pip') : 'pip',
+        profile: str('VIDEO_AVATAR_PROFILE', 'female_teacher_01'),
+      },
+      get layout() { return this.avatar.enabled ? this.avatar.layout : 'slides_with_audio'; },
       jobTimeoutMs: int('VIDEO_JOB_TIMEOUT_MS', 45 * 60 * 1000),
       // A job whose status has not changed for this long is treated as lost (e.g. engine restarted).
       jobStallMs: int('VIDEO_JOB_STALL_MS', 20 * 60 * 1000),
@@ -113,6 +135,9 @@ function buildConfig() {
       resumeDelayMs: int('VIDEO_RESUME_DELAY_MS', 20000),
       // Longest on-screen caption, in characters (about two short lines).
       captionMaxChars: Math.max(20, int('VIDEO_CAPTION_MAX_CHARS', 84)),
+      // true: a new or regenerated lesson video waits for an admin to approve it before students
+      // see it. false (default): it is published as soon as it is made.
+      requireApproval: bool('VIDEO_REQUIRE_APPROVAL', false),
       // Scene length bounds (seconds) when a beat has no usable estimate.
       sceneMinSec: int('VIDEO_SCENE_MIN_SEC', 10),
       sceneMaxSec: int('VIDEO_SCENE_MAX_SEC', 120),

@@ -32,6 +32,107 @@ function fillTemplate(template, values) {
 import { detectDominantScript, resolveLanguageInfo } from '../utils/language.js';
 import microsoftNeuralTts, { VOICE_CONFIG, PRONUNCIATION_DICTIONARY } from './microsoftNeuralTtsService.js';
 
+const wordsOf = (text) => String(text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const stemOf = (w) => w.slice(0, 5);
+const BULLET_STOPWORDS = new Set(['the', 'and', 'for', 'with', 'your', 'you', 'from', 'that', 'this', 'into', 'are', 'not', 'all', 'use', 'each']);
+
+/**
+ * Checks a lecture against what the video needs: narration long enough to carry its pictures,
+ * and every on-screen bullet actually spoken (its picture appears when its words are said).
+ * Returns { count, notes }: count = beats with a problem.
+ */
+export function lectureBeatProblems(beats = [], { minWords = 70, minBeats = 3 } = {}) {
+  const notes = [];
+  let count = 0;
+  if (beats.length < minBeats) notes.push(`Only ${beats.length} beats; write ${minBeats} or more.`);
+  beats.forEach((b, i) => {
+    const said = new Set(wordsOf(b.spoken_narration).map(stemOf));
+    const words = wordsOf(b.spoken_narration).length;
+    const unspoken = (b.slide_content?.bullets || []).filter((bullet) => {
+      const keys = wordsOf(bullet).filter((w) => w.length > 2 && !BULLET_STOPWORDS.has(w)).map(stemOf);
+      return keys.length > 0 && !keys.some((k) => said.has(k));
+    });
+    const beatNotes = [];
+    // Some slack: the model counts words loosely, and a short-but-complete beat is acceptable.
+    if (words < minWords * 0.8) beatNotes.push(`beat ${i + 1} has ${words} words; it needs at least ${minWords}, with all five steps including "Watch out"`);
+    if (unspoken.length) beatNotes.push(`beat ${i + 1} never says these bullets: ${unspoken.map((x) => `"${x}"`).join(', ')}; say their words in the narration or change the bullets`);
+    if (beatNotes.length) { count += 1; notes.push(...beatNotes); }
+  });
+  return { count, notes };
+}
+
+/**
+ * Packs source blocks (one per slide, in order) into parts of at most `limit` characters without
+ * dropping any text. The limit grows when needed so a lesson never has more parts than
+ * `maxParts` (each part gets at least one beat). A block longer than the limit is split at
+ * paragraph, then sentence, then word boundaries.
+ */
+export function splitLectureSource(blocks = [], limit = 6000, maxParts = 5) {
+  const clean = blocks.map((b) => String(b || '').trim()).filter(Boolean);
+  if (!clean.length) return [''];
+  const total = clean.reduce((a, b) => a + b.length + 2, 0);
+  const most = Math.max(1, maxParts);
+  // Packing at slide boundaries leaves gaps, so the even share is only a first guess: the part
+  // size grows until the lesson fits in `maxParts` parts (more parts than beats would leave a
+  // part with nothing taught).
+  let cap = Math.max(500, limit, Math.ceil(total / most) + 200);
+  for (let guard = 0; guard < 60; guard += 1) {
+    const parts = packLectureSource(clean, cap);
+    if (parts.length <= most || cap >= total) return parts;
+    cap = Math.ceil(cap * 1.1);
+  }
+  return [clean.join('\n\n')];
+}
+
+function packLectureSource(clean, cap) {
+  const pieces = [];
+  const cut = (text) => {
+    if (text.length <= cap) { pieces.push(text); return; }
+    const seps = ['\n\n', '\n', '. ', ' '];
+    for (const sep of seps) {
+      const units = text.split(sep);
+      if (units.length < 2) continue;
+      let cur = '';
+      for (const u of units) {
+        const next = cur ? `${cur}${sep}${u}` : u;
+        if (next.length > cap && cur) { pieces.push(cur); cur = u; } else { cur = next; }
+      }
+      if (cur) {
+        if (cur.length > cap) cut(cur); else pieces.push(cur);
+      }
+      return;
+    }
+    for (let i = 0; i < text.length; i += cap) pieces.push(text.slice(i, i + cap));
+  };
+  clean.forEach(cut);
+  const parts = [];
+  let cur = '';
+  for (const piece of pieces) {
+    const next = cur ? `${cur}\n\n${piece}` : piece;
+    if (next.length > cap && cur) { parts.push(cur); cur = piece; } else { cur = next; }
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+/** Beats per part, in proportion to its length: at least 1 each, `maxBeats` in all (at least `minBeats` when there is room). */
+export function allocateBeats(partLengths = [], minBeats = 3, maxBeats = 5) {
+  const n = partLengths.length;
+  if (n <= 1) return [maxBeats];
+  const total = Math.max(1, Math.max(n, maxBeats));
+  const sum = partLengths.reduce((a, b) => a + b, 0) || 1;
+  const out = partLengths.map((len) => Math.max(1, Math.floor((len / sum) * total)));
+  let left = total - out.reduce((a, b) => a + b, 0);
+  const order = partLengths.map((len, i) => [len / sum * total - Math.floor(len / sum * total), i]).sort((a, b) => b[0] - a[0]);
+  for (let k = 0; left > 0 && k < order.length * 4; k += 1, left -= 1) out[order[k % order.length][1]] += 1;
+  while (out.reduce((a, b) => a + b, 0) > total) {
+    const i = out.indexOf(Math.max(...out));
+    if (out[i] <= 1) break;
+    out[i] -= 1;
+  }
+  return out;
+}
+
 export class InteractiveCourseService {
   constructor() {
     // 70% Jaccard vocabulary similarity threshold as pedagogical warning limit
@@ -180,34 +281,36 @@ export class InteractiveCourseService {
       courseId = '',
       previousConcept = '',
       nextConcept = '',
-      slideContext = null
+      slideContext = null,
+      sourceBlocks = null
     } = options;
     const langInfo = resolveLanguageInfo(language);
-    const { minBeats, maxBeats, sourceChars, style } = aiConfig.lecture;
+    const { minBeats, maxBeats, sourceChars, style, narrationMinWords, narrationMaxWords, sentenceMaxWords } = aiConfig.lecture;
 
     try {
-      const systemPrompt = fillTemplate(loadLecturePromptTemplate(), {
-        TUTOR_NAME: aiTutorName,
-        COURSE_NAME: courseTitle || 'this course',
-        COURSE_ID: courseId,
-        LANGUAGE: langInfo.name
-      });
-      const { effectiveSource, contextBlock } = this._lectureSource(sourceContent, slideContext, sourceChars);
-      const continuity = [
-        previousConcept ? `The previous lesson was "${previousConcept}": connect to it briefly, do not greet the student again.` : 'This is the start of the lecture: open with a natural hook, not "Welcome to this course".',
-        nextConcept ? `The next lesson is "${nextConcept}": close the last beat with one short sentence naming it. Do not describe its content; you have not seen it.` : 'End the last beat with a memorable takeaway.',
-        'Every beat must name one common mistake learners make with that point, taken from or clearly implied by the source.',
-        'Every beat must teach something from the source material; do not spend a beat only on a summary or a preview.',
-        langInfo.code !== 'en' ? `Write spoken_narration, slide_content and check_question in ${langInfo.name}. English acronyms that appear in the source stay in English; do not add acronyms that are not in the source.` : '',
-        'Each spoken_narration is 60 to 110 words (about 30 to 45 seconds spoken) and covers all four parts: hook, walkthrough with an example from the source, common mistake, and a lead-in to the check question.',
-        'If a picture is described in the context, explain what it shows as part of a beat.'
-      ].filter(Boolean).join('\n');
-      const userPrompt = `Lesson: "${lessonTitle}"\n${continuity}\n\nSource material:\n${effectiveSource}${contextBlock}\n\nReturn the JSON now.`;
+      // The whole source is taught: a lesson longer than LECTURE_SOURCE_CHARS is split into parts
+      // at slide boundaries (never cut), each part gets its share of the beats.
+      const blocks = (Array.isArray(sourceBlocks) && sourceBlocks.length ? sourceBlocks : [sourceContent])
+        .map((b) => {
+          // A slide block's first line ("Slide N: title") is kept as is: cleaning would flatten it
+          // into the text, and the prompt names the slides by it.
+          const raw = String(b || '');
+          const head = sourceBlocks && /^Slide \d+(?::[^\n]*)?$/.test(raw.split('\n')[0].trim()) ? raw.split('\n')[0].trim() : '';
+          const body = head ? raw.slice(raw.indexOf('\n') + 1) : raw;
+          const { cleanedText } = this.cleanAndHealContent(body);
+          const text = (cleanedText || stripSlidePlaceholders(body)).trim();
+          return head ? `${head}\n${text}`.trim() : text;
+        })
+        .filter(Boolean);
+      const parts = splitLectureSource(blocks, sourceChars, maxBeats);
+      const budgets = allocateBeats(parts.map((x) => x.length), minBeats, maxBeats);
+      const sourceInfo = { chars: parts.reduce((a, x) => a + x.length, 0), parts: parts.length, partChars: parts.map((x) => x.length) };
 
-      const started = Date.now();
-      const raw = await aiService._callLLM(systemPrompt, userPrompt, true, [], options);
-      const parsed = aiService._parseJsonObject(raw);
-      const beats = (Array.isArray(parsed?.beats) ? parsed.beats : [])
+      // Non-breaking / Unicode hyphens ("self‑discipline") become plain ones: some voices
+      // read them oddly and captions should match what is spoken.
+      const plain = (v) => String(v ?? '').replace(/[‐‑]/g, '-');
+      const parseBeats = (parsed, limit) => (Array.isArray(parsed?.beats) ? parsed.beats : [])
+        .map((raw) => JSON.parse(plain(JSON.stringify(raw || {}))))
         .map((b, i) => {
           const slide = b?.slide_content || {};
           return {
@@ -224,24 +327,96 @@ export class InteractiveCourseService {
           };
         })
         .filter(b => b.spoken_narration.length >= 40)
-        .slice(0, maxBeats);
+        .slice(0, limit);
 
-      if (beats.length < Math.min(minBeats, 2)) {
-        throw new Error(`model returned ${beats.length} usable beat(s)`);
+      const slideHeads = (text) => (String(text).match(/^Slide \d+(?::[^\n]*)?$/gm) || []).map((h) => h.trim());
+      const started = Date.now();
+      let lessonTitleOut = lessonTitle;
+      const allBeats = [];
+      for (const [idx, part] of parts.entries()) {
+        if (options.signal?.aborted) throw new Error('aborted');
+        const partMax = budgets[idx];
+        const partMin = parts.length === 1 ? minBeats : Math.max(1, partMax - 1);
+        // The prompt's limits come from the config, so the prompt and the checks below agree.
+        const systemPrompt = fillTemplate(loadLecturePromptTemplate(), {
+          TUTOR_NAME: aiTutorName,
+          COURSE_NAME: courseTitle || 'this course',
+          COURSE_ID: courseId,
+          LANGUAGE: langInfo.name,
+          MIN_BEATS: partMin,
+          MAX_BEATS: partMax,
+          MIN_WORDS: narrationMinWords,
+          MAX_WORDS: narrationMaxWords,
+          SENTENCE_MAX_WORDS: sentenceMaxWords,
+          CAPTION_MAX_CHARS: aiConfig.video.captionMaxChars
+        });
+        const { effectiveSource, contextBlock } = this._lectureSource(part, slideContext, Infinity);
+        const continuity = [
+          idx > 0
+            ? `This is part ${idx + 1} of ${parts.length} of the same lesson; the parts before it were already taught. Carry on naturally: no greeting, do not introduce the lesson again, and teach only this part's source material.`
+            : (previousConcept ? `The previous lesson was "${previousConcept}": the first beat's hook may link to it in one short sentence. Do not greet the learner again.` : 'This is the first lesson: open the first beat with a natural hook, not "Welcome to this course".'),
+          parts.length > 1 && idx === 0 ? `This is part 1 of ${parts.length} of the lesson: teach only this part's source material; the rest follows in the next parts.` : '',
+          // The last sentence of every beat is its check question, so the next lesson is not mentioned:
+          // a closing line after the question would be cut off by the question pause in the video.
+          // Every slide is taught: a one-line slide is easy to skip, so they are named.
+          slideHeads(part).length > 1 ? `The source material is ${slideHeads(part).length} slides (${slideHeads(part).join('; ')}). Teach the main point of every one of them; short slides can share a beat with the slide next to them.` : '',
+          nextConcept ? `Do not preview the next lesson ("${nextConcept}"); you have not seen its content.` : '',
+          langInfo.code !== 'en' ? `Write spoken_narration, slide_content and check_question in ${langInfo.name}. English acronyms that appear in the source stay in English; do not add acronyms that are not in the source.` : ''
+        ].filter(Boolean).join('\n');
+        const userPrompt = `Lesson: "${lessonTitle}"\n${continuity}\n\nSource material:\n${effectiveSource}${contextBlock}\n\nReturn the JSON now.`;
+
+        let parsed = aiService._parseJsonObject(await aiService._callLLM(systemPrompt, userPrompt, true, [], options));
+        let beats = parseBeats(parsed, partMax);
+        // One corrective retry when most beats are too thin, or show pictures the voice never
+        // mentions (each picture appears when its bullet's words are spoken).
+        const problems = lectureBeatProblems(beats, { minWords: narrationMinWords, minBeats: partMin });
+        if (problems.count > Math.max(0, beats.length / 2) || beats.length < partMin) {
+          if (options.signal?.aborted) throw new Error('aborted');
+          console.log(`[AI Teaching] Beat lecture "${lessonTitle}" (${langInfo.code}) part ${idx + 1}/${parts.length} asked again: ${problems.notes.join(' ')}`);
+          const retryPrompt = `${userPrompt}\n\nYour previous answer had these problems:\n- ${problems.notes.join('\n- ')}\nWrite the whole JSON again and fix them.`;
+          try {
+            const parsed2 = aiService._parseJsonObject(await aiService._callLLM(systemPrompt, retryPrompt, true, [], options));
+            const beats2 = parseBeats(parsed2, partMax);
+            const problems2 = lectureBeatProblems(beats2, { minWords: narrationMinWords, minBeats: partMin });
+            // Keep the answer with more sound beats (beats without problems); a longer answer
+            // naturally lists more problems, so raw problem counts are not compared.
+            const sound1 = beats.length - problems.count;
+            const sound2 = beats2.length - problems2.count;
+            const reachesMin2 = beats2.length >= partMin;
+            const reachesMin1 = beats.length >= partMin;
+            const better = (reachesMin2 && !reachesMin1)
+              || (reachesMin2 === reachesMin1 && (sound2 > sound1 || (sound2 === sound1 && beats2.length > beats.length)));
+            if (beats2.length >= Math.min(partMin, 2) && better) {
+              parsed = parsed2;
+              beats = beats2;
+            }
+          } catch (retryErr) {
+            if (options.signal?.aborted) throw retryErr;
+            console.warn(`[AI Teaching] Retry for "${lessonTitle}" part ${idx + 1} failed (${retryErr.message}); keeping the first answer.`);
+          }
+        }
+        // A part that yields nothing would leave its slides untaught: the whole lecture fails.
+        if (beats.length < Math.min(partMin, parts.length === 1 ? 2 : 1)) {
+          throw new Error(`model returned ${beats.length} usable beat(s) for part ${idx + 1} of ${parts.length}`);
+        }
+        if (idx === 0 && parsed?.lesson_title) lessonTitleOut = String(parsed.lesson_title).trim();
+        allBeats.push(...beats);
       }
+      const beats = allBeats.slice(0, maxBeats).map((b, i) => ({ ...b, beat_number: i + 1 }));
+
       // Spoken lecture: each beat's narration, followed by its quick-check question if not already said.
       const narration = beats.map(b => {
         const q = b.check_question;
         const hasQ = q && b.spoken_narration.toLowerCase().includes(q.toLowerCase().slice(0, 25));
         return q && !hasQ ? `${b.spoken_narration} ${q}` : b.spoken_narration;
       }).join('\n\n');
-      console.log(`[AI Teaching] Beat lecture "${lessonTitle}" (${langInfo.code}): ${beats.length} beats, ${narration.length} chars in ${Date.now() - started}ms.`);
-      return { narration, beats, lessonTitle: String(parsed?.lesson_title || lessonTitle).trim(), style };
+      console.log(`[AI Teaching] Beat lecture "${lessonTitle}" (${langInfo.code}): ${beats.length} beats from ${sourceInfo.chars} source chars in ${parts.length} part(s), ${Date.now() - started}ms.`);
+      return { narration, beats, lessonTitle: lessonTitleOut, style, source: sourceInfo };
     } catch (err) {
       if (options.signal?.aborted) throw err;
       console.warn(`[AI Teaching] Beat lecture unavailable for "${lessonTitle}" (${err.message}). Using single-block lecture.`);
       const narration = await this.generateTeacherLecture(lessonTitle, courseTitle, sourceContent, options);
-      return { narration, beats: null, lessonTitle, style: 'markdown' };
+      return { narration, beats: null, lessonTitle, style: 'markdown', source: null };
     }
   }
 

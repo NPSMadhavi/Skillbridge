@@ -5,6 +5,7 @@ import path from 'path';
 import { pipeline } from 'stream/promises';
 import { getChatGatewayUrl, getPythonServiceUrl, getGatewayHeaders } from '../config/gateway.js';
 import aiConfig from '../config/aiConfig.js';
+import videoJobStore from './videoJobStore.js';
 
 const ACTIVE_POLLS = new Map();
 
@@ -21,15 +22,40 @@ export const VIDEO_TERMINAL_STATUSES = ['NOT_STARTED', 'COMPLETED', 'FAILED', 'C
  * active = a run is in progress and running (an in-progress status with running=false was
  * interrupted by a restart); refresh intervals for the screens that poll it.
  */
-export function describeVideoGeneration(courseId, videoGeneration) {
+export function describeVideoGeneration(courseId, videoGeneration, { admin = false } = {}) {
   if (!videoGeneration) return videoGeneration;
+  if (!admin) videoGeneration = publicVideoGeneration(videoGeneration);
   const running = isCourseVideoRunning(courseId);
   const status = String(videoGeneration.status || '').toUpperCase();
+  const inProgress = Boolean(status) && !VIDEO_TERMINAL_STATUSES.includes(status);
+  // pending = videos are still coming: run here, or an in-progress run that was updated recently
+  // (interrupted by a restart and about to resume, or run by another backend on the same database).
+  // A run silent for longer than the stall timeout is dead and no longer counts.
+  const updatedMs = Date.parse(videoGeneration.updatedAt || '') || 0;
+  const recentlyUpdated = updatedMs > 0 && Date.now() - updatedMs < aiConfig.video.jobStallMs;
   return {
     ...videoGeneration,
     running,
-    active: running && Boolean(status) && !VIDEO_TERMINAL_STATUSES.includes(status),
+    active: running && inProgress,
+    pending: inProgress && (running || recentlyUpdated),
     playerRefreshMs: aiConfig.video.playerRefreshMs,
+  };
+}
+
+/**
+ * The run state as learners may see it: which lessons/languages failed, but not the engine's
+ * reasons or job ids (they can name internal hosts and paths). Admins get the full state.
+ */
+export function publicVideoGeneration(videoGeneration) {
+  if (!videoGeneration || typeof videoGeneration !== 'object') return videoGeneration;
+  // outputs: also lists videos awaiting review; learners get theirs from the filtered video list.
+  const { error, lastError, currentJobId, jobId, failedLessons, outputs, ...rest } = videoGeneration;
+  return {
+    ...rest,
+    ...(error ? { failed: true } : {}),
+    ...(Array.isArray(failedLessons)
+      ? { failedLessons: failedLessons.map((f) => ({ lessonId: f?.lessonId, title: f?.title, languages: f?.languages || [] })) }
+      : {}),
   };
 }
 
@@ -192,6 +218,7 @@ export async function createVideoJob({
     languages: Array.isArray(languages) && languages.length > 0 ? languages : aiConfig.video.languages,
     voice: { gender: voiceGender === 'male' ? 'male' : 'female' },
     video: { resolution, fps, layout, format: 'mp4' },
+    ...(layout !== 'slides_with_audio' ? { avatar: { profile: aiConfig.video.avatar.profile } } : {}),
     options: {
       generate_subtitles: Boolean(generateSubtitles),
       generate_scene_videos: Boolean(generateSceneVideos),
@@ -411,12 +438,36 @@ export async function generateAndSyncLessonVideos({
   languages = aiConfig.video.languages,
   layout = aiConfig.video.layout,
   voiceGender = aiConfig.video.voiceGender,
+  skipExisting = false,
+  trigger = 'admin',
 }) {
   const key = String(courseId);
   if (ACTIVE_POLLS.has(key)) return ACTIVE_POLLS.get(key);
   const runToken = Symbol(key);
   RUN_TOKENS.set(key, runToken);
-  const isCancelled = () => RUN_TOKENS.get(key) !== runToken;
+  // Stopped here (cancel / newer run in this process), or in the database (admin cancel from any
+  // backend, or another backend took the course over): the run stops at its next step.
+  let lostOwnership = false;
+  const isCancelled = () => RUN_TOKENS.get(key) !== runToken || lostOwnership;
+
+  // Durable record of the run (VideoJob / VideoJobTask). Its failures never stop the run: a
+  // tenant database without the tables still gets its videos.
+  let dbJob = null;
+  let runFinished = false;
+  const track = (label, fn) => (dbJob
+    ? fn().catch((err) => { console.warn(`[VideoGen] Run record (${label}) not updated:`, err.message); })
+    : Promise.resolve());
+  const stillOwned = async (patch) => {
+    if (!dbJob) return true;
+    try {
+      const owned = await videoJobStore.heartbeat(targetPrisma, dbJob.id, patch);
+      if (!owned) lostOwnership = true;
+      return owned;
+    } catch (err) {
+      console.warn('[VideoGen] Run heartbeat not saved:', err.message);
+      return true;
+    }
+  };
 
   const runPromise = (async () => {
     // Only languages the engine can make: one unknown code would fail every lesson's job.
@@ -428,7 +479,25 @@ export async function generateAndSyncLessonVideos({
       await updateCourseVideoState(targetPrisma, courseId, { status: 'FAILED', error: `No supported video language in: ${skipped.join(', ')}` });
       return null;
     }
-    // A job left on the engine by an interrupted run (backend restart) would still render for
+    // Claim the course: one live run per course across every backend using this database.
+    try {
+      const claim = await videoJobStore.claimRun(targetPrisma, {
+        courseId: key,
+        languages,
+        layout,
+        lessons: lessons.map((l) => ({ id: l.id, number: l.number })),
+        trigger,
+      });
+      if (claim.conflict) {
+        console.warn(`[VideoGen] Course ${courseId} is already being generated by ${claim.conflict.ownerId} (job ${claim.conflict.jobId}); not starting a second run.`);
+        runFinished = true;
+        return null;
+      }
+      dbJob = claim.job;
+    } catch (err) {
+      console.warn('[VideoGen] Run record unavailable, continuing without it:', err.message);
+    }
+    // (Claimed above, so this is never another backend's live job.) A job left on the engine by an interrupted run (backend restart) would still render for
     // minutes and hold up the queue: cancel it before starting.
     try {
       const prev = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
@@ -437,9 +506,17 @@ export async function generateAndSyncLessonVideos({
       if (staleJobId) await deleteJob(staleJobId).catch(() => {});
       if (!prev) return null; // course deleted meanwhile
     } catch (_) {}
-    const total = Math.max(1, lessons.length);
+    // Two passes: every lesson in the first language (the base one), then the other languages.
+    // A full lesson in all languages takes many minutes; this way every lesson is watchable soon
+    // (the player falls back to the base language) instead of lesson N waiting for N-1 x languages.
+    const base = String(aiConfig.lecture.baseLanguage || '').toLowerCase();
+    const first = languages.find((l) => String(l).toLowerCase() === base) || languages[0];
+    const passes = [[first], languages.filter((l) => l !== first)].filter((p) => p.length);
+    const total = Math.max(1, lessons.length * passes.length);
     const failures = [];
     let done = 0;
+    let succeeded = 0;
+
     await updateCourseVideoState(targetPrisma, courseId, {
       mode: 'lessons',
       status: 'QUEUED',
@@ -451,16 +528,40 @@ export async function generateAndSyncLessonVideos({
       lessonsDone: 0,
     });
 
+    for (const [passIdx, passLangs] of passes.entries()) {
+    let passDone = 0;
     for (const lesson of lessons) {
       if (isCancelled()) return null;
       const lessonLabel = `${courseId}/lesson ${lesson.id}`;
+      let jobLangs = passLangs;
       try {
+        // Resuming: skip languages this lesson already has.
+        if (skipExisting) {
+          const cur = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
+          const c = typeof cur?.curriculum === 'string' ? JSON.parse(cur.curriculum) : (cur?.curriculum || {});
+          const outs = Array.isArray(c.videoGeneration?.outputs) ? c.videoGeneration.outputs : [];
+          jobLangs = passLangs.filter((lang) => !outs.some((o) => String(o.lessonId) === String(lesson.id)
+            && String(o.languageCode || o.language).toLowerCase() === String(lang).toLowerCase()));
+        }
+        for (const lang of passLangs.filter((l) => !jobLangs.includes(l))) {
+          await track('skip', () => videoJobStore.finishTask(targetPrisma, dbJob.id, lesson.id, lang, { status: 'SKIPPED' }));
+        }
+        if (!jobLangs.length) {
+          done += 1; passDone += 1; succeeded += 1;
+          await updateCourseVideoState(targetPrisma, courseId, { lessonsDone: passDone, progress: Math.round((done / total) * 100) });
+          continue;
+        }
         await updateCourseVideoState(targetPrisma, courseId, {
           status: 'GENERATING_SCRIPT',
           currentLessonId: lesson.id,
           currentLessonTitle: lesson.title,
+          pass: passIdx + 1,
+          passesTotal: passes.length,
+          passLanguages: jobLangs,
+          lessonsDone: passDone,
           progress: Math.round((done / total) * 100),
         });
+        if (!(await stillOwned({ status: 'GENERATING_SCRIPT', progress: (done / total) * 100, currentLessonId: lesson.id }))) return null;
         const beats = await lesson.getBeats();
         const scenes = beatsToScenes(beats || []);
         if (!scenes.length) throw new Error('No lecture beats for this lesson');
@@ -470,26 +571,36 @@ export async function generateAndSyncLessonVideos({
           title: lesson.title,
           text: scenes.map((sc) => sc.narration).join('\n\n'),
           scenes,
-          languages,
+          languages: jobLangs,
           layout,
           voiceGender,
         }), { label: `video job for lesson ${lesson.id}`, retryable: isUndeliveredEngineError });
         const jobId = job.job_id;
         ACTIVE_ENGINE_JOBS.set(key, jobId);
         await updateCourseVideoState(targetPrisma, courseId, { currentJobId: jobId });
+        await track('start tasks', () => videoJobStore.startTasks(targetPrisma, dbJob.id, lesson.id, jobLangs, jobId));
         if (isCancelled()) { deleteJob(jobId).catch(() => {}); return null; }
         const latest = await waitForJob(jobId, {
           isCancelled,
-          onProgress: (st, prog) => updateCourseVideoState(targetPrisma, courseId, {
-            status: st.split(':')[0].toUpperCase() || 'PROCESSING',
-            stageLanguage: st.includes(':') ? st.split(':')[1] : null,
-            progress: Math.round(((done + (prog || 0) / 100) / total) * 100),
-          }),
+          onProgress: async (st, prog) => {
+            const status = st.split(':')[0].toUpperCase() || 'PROCESSING';
+            const progress = Math.round(((done + (prog || 0) / 100) / total) * 100);
+            await updateCourseVideoState(targetPrisma, courseId, {
+              status,
+              stageLanguage: st.includes(':') ? st.split(':')[1] : null,
+              progress,
+            });
+            await stillOwned({ status, progress, engineJobId: jobId });
+          },
         });
         if (!latest) { deleteJob(jobId).catch(() => {}); return null; }
         ACTIVE_ENGINE_JOBS.delete(key);
 
         const resultLangs = latest.result?.outputs || {};
+        const avatarInfo = latest.result?.avatar;
+        if (avatarInfo?.requested && !avatarInfo.used) {
+          console.warn(`[VideoGen] ${lessonLabel}: rendered without the avatar (${avatarInfo.note || 'not available'}).`);
+        }
         const newOutputs = [];
         for (const [lang, entry] of Object.entries(resultLangs)) {
           const dir = getLessonVideoDir(courseId, lang, lesson.id);
@@ -510,6 +621,9 @@ export async function generateAndSyncLessonVideos({
             languageCode: lang,
             durationSec: entry.duration_sec || null,
             hasSubtitles,
+            // What the engine's final check measured, and whether the presenter avatar is in it.
+            resolution: entry.validation?.resolution || null,
+            avatar: Boolean(latest.result?.avatar?.used),
             // Scene i of the video = beat i of the lesson; the player pauses at its end for the check question.
             // Part i of the video = scene i sent (beats without narration were skipped).
             scenes: (entry.scenes || []).map((sc, i) => {
@@ -529,16 +643,41 @@ export async function generateAndSyncLessonVideos({
         }
         deleteJob(jobId).catch(() => {});
 
+        // Per-language result: a language the engine could not make fails on its own, with the
+        // engine's reason, instead of disappearing silently.
+        const engineFailures = latest.result?.failed_languages || {};
+        for (const lang of jobLangs) {
+          const made = newOutputs.find((o) => o.languageCode === lang);
+          if (made) {
+            await track('task done', () => videoJobStore.finishTask(targetPrisma, dbJob.id, lesson.id, lang, { status: 'COMPLETED', durationSec: made.durationSec }));
+            await track('output', () => videoJobStore.saveOutput(targetPrisma, {
+              ...made,
+              courseId: key,
+              projectId: dbJob.projectId,
+              jobId: dbJob.id,
+              videoUrl: `/api/v1/videos/${made.id}/stream`,
+              subtitleUrl: made.hasSubtitles ? `/api/v1/videos/${made.id}/subtitles` : null,
+              filePath: path.join(getLessonVideoDir(courseId, lang, lesson.id), 'lesson.mp4'),
+            }));
+          } else {
+            const reason = String(engineFailures[lang] || 'The video engine returned no video for this language.');
+            failures.push({ lessonId: lesson.id, title: lesson.title, languages: [lang], error: reason.slice(0, 300) });
+            console.warn(`[VideoGen] Lesson video failed (${lessonLabel}, ${lang}):`, reason);
+            await track('task failed', () => videoJobStore.finishTask(targetPrisma, dbJob.id, lesson.id, lang, { status: 'FAILED', error: reason }));
+          }
+        }
+
         // Publish this lesson's videos now (replacing older ones for the same lesson + language).
         const existing = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } });
         const curr = typeof existing?.curriculum === 'string' ? JSON.parse(existing.curriculum) : (existing?.curriculum || {});
         const kept = (curr.videoGeneration?.outputs || []).filter((o) =>
           !newOutputs.some((n) => String(n.lessonId) === String(o.lessonId) && n.languageCode === (o.languageCode || o.language)));
-        done += 1;
+        done += 1; passDone += 1; succeeded += 1;
         await updateCourseVideoState(targetPrisma, courseId, {
           outputs: [...kept, ...newOutputs],
-          lessonsDone: done,
+          lessonsDone: passDone,
           progress: Math.round((done / total) * 100),
+          ...(failures.length ? { failedLessons: failures } : {}),
         });
         console.log(`[VideoGen] Lesson video ready: ${lessonLabel} (${newOutputs.map((o) => o.languageCode).join(', ')})`);
       } catch (err) {
@@ -546,26 +685,45 @@ export async function generateAndSyncLessonVideos({
         // The course was deleted while this lesson rendered: stop instead of starting the next lessons.
         const stillThere = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { id: true } }).catch(() => null);
         if (!stillThere) return null;
-        done += 1;
+        done += 1; passDone += 1;
         const reason = err?.response?.data?.detail || err?.response?.data?.error || err.message;
-        failures.push({ lessonId: lesson.id, title: lesson.title, error: String(reason).slice(0, 300) });
-        console.warn(`[VideoGen] Lesson video failed (${lessonLabel}):`, reason);
-        await updateCourseVideoState(targetPrisma, courseId, { failedLessons: failures, lessonsDone: done }).catch(() => {});
+        failures.push({ lessonId: lesson.id, title: lesson.title, languages: jobLangs, error: String(reason).slice(0, 300) });
+        console.warn(`[VideoGen] Lesson video failed (${lessonLabel}, ${jobLangs.join(',')}):`, reason);
+        for (const lang of jobLangs) {
+          await track('task failed', () => videoJobStore.finishTask(targetPrisma, dbJob.id, lesson.id, lang, { status: 'FAILED', error: reason }));
+        }
+        await updateCourseVideoState(targetPrisma, courseId, { failedLessons: failures, lessonsDone: passDone }).catch(() => {});
       }
     }
+    }
 
-    const allFailed = failures.length === lessons.length && lessons.length > 0;
+    const allFailed = succeeded === 0 && lessons.length > 0;
+    runFinished = true;
+    await track('finish', () => videoJobStore.finishRun(targetPrisma, dbJob.id, allFailed ? 'FAILED' : 'COMPLETED',
+      allFailed ? (failures[0]?.error || 'Video generation failed.') : (failures.length ? `${failures.length} lesson video(s) failed` : null)));
     return updateCourseVideoState(targetPrisma, courseId, {
       currentJobId: null,
       status: allFailed ? 'FAILED' : 'COMPLETED',
       progress: 100,
       currentLessonId: null,
       currentLessonTitle: null,
+      pass: null,
+      passLanguages: null,
       error: allFailed ? (failures[0]?.error || 'Video generation failed.') : null,
       failedLessons: failures,
       completedAt: new Date().toISOString(),
     });
-  })().finally(() => {
+  })().then(async (result) => {
+    // Stopped early (cancelled, taken over, course deleted): close the run record.
+    if (!runFinished) {
+      await track('stop', () => videoJobStore.finishRun(targetPrisma, dbJob.id, 'CANCELLED',
+        lostOwnership ? 'Stopped: cancelled or taken over by another run' : 'Stopped'));
+    }
+    return result;
+  }, async (err) => {
+    if (!runFinished) await track('error', () => videoJobStore.finishRun(targetPrisma, dbJob.id, 'FAILED', err?.message || String(err)));
+    throw err;
+  }).finally(() => {
     if (RUN_TOKENS.get(key) === runToken) {
       ACTIVE_POLLS.delete(key);
       RUN_TOKENS.delete(key);
@@ -580,6 +738,7 @@ export async function generateAndSyncLessonVideos({
 export default {
   isCourseVideoRunning,
   describeVideoGeneration,
+  publicVideoGeneration,
   updateCourseVideoState,
   checkHealth,
   getSupportedLanguages,

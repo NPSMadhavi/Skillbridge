@@ -178,6 +178,16 @@ model VideoJob {
   status       String        @default("QUEUED")
   progress     Int           @default(0)
   error        String?       @db.Text
+  // One run of a course's lesson videos (prisma/sql/20261215_video_jobs.sql).
+  courseId        String?
+  languages       Json?
+  trigger         String?    // admin | auto | resume | retry
+  ownerId         String?    // backend process running it (host:pid:boot)
+  heartbeatAt     DateTime?  // a run silent longer than VIDEO_JOB_STALL_MS is no longer owned
+  lessonsTotal    Int?
+  currentLessonId String?
+  startedAt       DateTime?
+  finishedAt      DateTime?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
@@ -186,6 +196,7 @@ model VideoJob {
 
   @@index([projectId])
   @@index([gatewayJobId])
+  @@index([courseId, status])
 }
 
 model VideoJobTask {
@@ -194,9 +205,14 @@ model VideoJobTask {
   lessonId     String?
   lessonNumber Int?
   languageCode String
-  status       String   @default("QUEUED")
+  status       String   @default("QUEUED")  // QUEUED | RUNNING | COMPLETED | FAILED | SKIPPED | CANCELLED
   progress     Int      @default(0)
   error        String?  @db.Text
+  engineJobId  String?
+  attempts     Int      @default(0)
+  durationSec  Float?
+  startedAt    DateTime?
+  finishedAt   DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -219,6 +235,12 @@ model VideoOutput {
   subtitlePath String?
   durationSec  Int?
   isPublished  Boolean       @default(true)
+  jobId          String?
+  scenes         Json?      // parts of the video: [{ beatIndex, title, start, end, checkQuestion }]
+  hasSubtitles   Boolean    @default(false)
+  approvalStatus String     @default("APPROVED")  // PENDING | APPROVED | REJECTED
+  approvedAt     DateTime?
+  approvedBy     String?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
