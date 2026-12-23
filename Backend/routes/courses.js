@@ -5,7 +5,7 @@ import FormData from 'form-data';
 import fs from 'fs';
 import path from 'path';
 import AdmZip from 'adm-zip';
-import prisma, { defaultPrisma } from '../config/prisma.js';
+import prisma from '../config/prisma.js';
 import masterPrisma from '../config/masterPrisma.js';
 import aiService from '../services/aiService.js';
 import { prepareSlides, unitBlocks } from '../services/lessonPlanner.js';
@@ -17,7 +17,7 @@ import { validateDocumentFile, submitDocumentJob, pollDocumentJobResult } from '
 import videoGenerationService, { VIDEO_TERMINAL_STATUSES } from '../services/videoGenerationService.js';
 import videoJobStore from '../services/videoJobStore.js';
 import tenantService from '../services/tenantService.js';
-import { authenticateToken, optionalAuthenticateToken, requireRole } from '../middleware/auth.js';
+import { authenticateToken, requireRole } from '../middleware/auth.js';
 import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
 import { cleanUnsupportedWords, stripSlidePlaceholders, isBinaryNoiseText, isPlaceholderTitle } from '../utils/contentQuality.js';
 import { getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
@@ -26,6 +26,9 @@ import { formatGatewayError } from '../utils/gatewayError.js';
 import { publicErrorMessage } from '../utils/publicError.js';
 
 const router = express.Router();
+
+// Signed in, and the course belongs to the caller's own company and is open to them.
+const companyCourse = [authenticateToken, requireCompanyCourse];
 const upload = multer({
   storage: multer.memoryStorage(),
 });
@@ -782,7 +785,7 @@ router.post('/upload', authenticateToken, requireRole(['ADMIN']), courseUpload.s
 });
 
 // Get centralized Ubuntu processing status for a course
-router.get('/:id/processing-status', authenticateToken, async (req, res) => {
+router.get('/:id/processing-status', ...companyCourse, async (req, res) => {
   try {
     const targetPrisma = req.prisma || prisma;
     const course = await targetPrisma.course.findUnique({
@@ -870,9 +873,9 @@ router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), a
   }
 });
 
-router.get('/:id/videos/status', optionalAuthenticateToken, async (req, res) => {
+router.get('/:id/videos/status', ...companyCourse, async (req, res) => {
   try {
-    const { course } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
     const curr = typeof course.curriculum === 'string'
@@ -894,7 +897,7 @@ router.get('/:id/videos/status', optionalAuthenticateToken, async (req, res) => 
 
 // Signed-in users only, and only for a course in the caller's own company database (the video
 // element sends the token as ?token=). Responses are private: never cached by shared proxies.
-router.get('/:id/videos/:lang/:filename', authenticateToken, async (req, res) => {
+router.get('/:id/videos/:lang/:filename', ...companyCourse, async (req, res) => {
   try {
     const courseId = path.basename(String(req.params.id || ''));
     const lang = path.basename(String(req.params.lang || ''));
@@ -1075,9 +1078,9 @@ router.get('/:id/video-coverage', authenticateToken, requireRole(['ADMIN']), asy
   }
 });
 
-router.get('/:id/file', authenticateToken, async (req, res) => {
+router.get('/:id/file', ...companyCourse, async (req, res) => {
   try {
-    const { course } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
     const courseUploadDir = path.join(process.cwd(), 'uploads', 'courses', String(course.id));
@@ -1150,7 +1153,7 @@ function extractEmbeddedPptxSlideImage(pptxPath, slideNum) {
 }
 
 // Serve slide image (PNG or SVG) for course (PowerPoint slides)
-router.get('/:id/slides/:slideNum/image', async (req, res) => {
+router.get('/:id/slides/:slideNum/image', ...companyCourse, async (req, res) => {
   try {
     const courseId = req.params.id;
     const slideNum = parseInt(req.params.slideNum, 10);
@@ -1167,12 +1170,12 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
     // 1. Direct raster PNG/JPG file exists
     if (fs.existsSync(slidePngFile)) {
       res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
       return fs.createReadStream(slidePngFile).pipe(res);
     }
     if (fs.existsSync(slideJpgFile)) {
       res.setHeader('Content-Type', 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
       return fs.createReadStream(slideJpgFile).pipe(res);
     }
 
@@ -1211,7 +1214,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
 
         if (fs.existsSync(slidePngFile)) {
           res.setHeader('Content-Type', 'image/png');
-          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.setHeader('Cache-Control', 'private, max-age=86400');
           return fs.createReadStream(slidePngFile).pipe(res);
         }
 
@@ -1223,7 +1226,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
             const outFile = embedded.ext === 'jpg' ? slideJpgFile : slidePngFile;
             fs.writeFileSync(outFile, embedded.buffer);
             res.setHeader('Content-Type', embedded.ext === 'jpg' ? 'image/jpeg' : 'image/png');
-            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.setHeader('Cache-Control', 'private, max-age=86400');
             return res.end(embedded.buffer);
           }
         }
@@ -1231,7 +1234,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
     }
 
     // 3. Fallback: Check if slide image is stored in DB curriculum
-    const { course } = await findCourseAcrossTenants(courseId, req.prisma || prisma, null);
+    const { course } = await findCompanyCourse(courseId, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
     const cur = typeof course.curriculum === 'string' ? JSON.parse(course.curriculum) : (course.curriculum || {});
@@ -1245,7 +1248,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
         const buf = Buffer.from(base64Part, 'base64');
         fs.writeFileSync(slidePngFile, buf);
         res.setHeader('Content-Type', 'image/png');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'private, max-age=86400');
         return res.end(buf);
       }
     }
@@ -1253,7 +1256,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
     // 4. Cached SVG fallback if previously generated
     if (fs.existsSync(slideSvgFile)) {
       res.setHeader('Content-Type', 'image/svg+xml');
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       return fs.createReadStream(slideSvgFile).pipe(res);
     }
 
@@ -1275,7 +1278,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
     } catch (_) { }
 
     res.setHeader('Content-Type', 'image/svg+xml');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     return res.end(svgOutput);
   } catch (err) {
     console.error('Error serving slide image:', err);
@@ -1284,7 +1287,7 @@ router.get('/:id/slides/:slideNum/image', async (req, res) => {
 });
 
 // Serve page image (PNG or SVG) for course (PDF / documents)
-router.get('/:id/pages/:pageNum/image', async (req, res) => {
+router.get('/:id/pages/:pageNum/image', ...companyCourse, async (req, res) => {
   try {
     const courseId = req.params.id;
     const pageNum = parseInt(req.params.pageNum, 10);
@@ -1300,14 +1303,14 @@ router.get('/:id/pages/:pageNum/image', async (req, res) => {
     // 1. Direct raster PNG file exists
     if (fs.existsSync(pagePngFile)) {
       res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
       return fs.createReadStream(pagePngFile).pipe(res);
     }
 
     // 2. Direct SVG document file exists
     if (fs.existsSync(pageSvgFile)) {
       res.setHeader('Content-Type', 'image/svg+xml');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
       return fs.createReadStream(pageSvgFile).pipe(res);
     }
 
@@ -1340,11 +1343,11 @@ router.get('/:id/pages/:pageNum/image', async (req, res) => {
 
     if (fs.existsSync(pagePngFile)) {
       res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
       return fs.createReadStream(pagePngFile).pipe(res);
     }
 
-    const { course } = await findCourseAcrossTenants(courseId, req.prisma || prisma, null);
+    const { course } = await findCompanyCourse(courseId, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
     const cur = typeof course.curriculum === 'string' ? JSON.parse(course.curriculum) : (course.curriculum || {});
@@ -1358,7 +1361,7 @@ router.get('/:id/pages/:pageNum/image', async (req, res) => {
         const buf = Buffer.from(base64Part, 'base64');
         fs.writeFileSync(pagePngFile, buf);
         res.setHeader('Content-Type', 'image/png');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'private, max-age=86400');
         return res.end(buf);
       }
     }
@@ -1379,7 +1382,7 @@ router.get('/:id/pages/:pageNum/image', async (req, res) => {
     } catch (_) { }
 
     res.setHeader('Content-Type', 'image/svg+xml');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     return res.end(svgOutput);
   } catch (err) {
     console.error('Error serving page image:', err);
@@ -1502,111 +1505,54 @@ const resolveUserIdentifiers = async (user, targetPrisma = prisma) => {
   return Array.from(identifiers);
 };
 
-// In-memory cache mapping courseId -> tenantCode to eliminate repeated multi-tenant database sweeps
-const courseTenantCache = new Map();
-const COURSE_TENANT_CACHE_TTL = 10 * 60 * 1000; // 10 minutes TTL
-
-// Helper to resolve a course and its active database client across tenant boundaries
-export async function findCourseAcrossTenants(courseId, initialPrisma, includeOptions = null) {
-  let targetPrisma = initialPrisma || prisma;
-  let course = null;
-
-  // 0. Check cache first for rapid resolution
-  const cached = courseTenantCache.get(courseId);
-  if (cached && (Date.now() - cached.time < COURSE_TENANT_CACHE_TTL)) {
-    try {
-      const client = cached.tenantCode === 'default'
-        ? defaultPrisma
-        : await tenantService.getTenantClient(cached.tenantCode);
-      if (client) {
-        course = await client.course.findUnique({
-          where: { id: courseId },
-          ...(includeOptions ? { include: includeOptions } : {})
-        });
-        if (course) return { course, targetPrisma: client };
-      }
-    } catch (_) { }
-  }
-
-  // 1. Check specified / active tenant database
-  try {
-    course = await targetPrisma.course.findUnique({
-      where: { id: courseId },
-      ...(includeOptions ? { include: includeOptions } : {})
-    });
-    if (course) {
-      return { course, targetPrisma };
-    }
-  } catch (_) { }
-
-  // 2. Check default database if not found in active tenant
-  if (!course && defaultPrisma && targetPrisma !== defaultPrisma) {
-    try {
-      course = await defaultPrisma.course.findUnique({
-        where: { id: courseId },
-        ...(includeOptions ? { include: includeOptions } : {})
-      });
-      if (course) {
-        targetPrisma = defaultPrisma;
-        courseTenantCache.set(courseId, { tenantCode: 'default', time: Date.now() });
-        return { course, targetPrisma };
-      }
-    } catch (_) { }
-  }
-
-  // 3. Scan other tenant databases if course belongs to another company
-  if (!course) {
-    try {
-      const companies = await masterPrisma.company.findMany({ select: { code: true } }).catch(() => []);
-      for (const comp of companies) {
-        try {
-          const client = await tenantService.getTenantClient(comp.code);
-          if (client && client !== targetPrisma) {
-            const found = await client.course.findUnique({
-              where: { id: courseId },
-              ...(includeOptions ? { include: includeOptions } : {})
-            });
-            if (found) {
-              course = found;
-              targetPrisma = client;
-              courseTenantCache.set(courseId, { tenantCode: comp.code, time: Date.now() });
-              break;
-            }
-          }
-        } catch (_) { }
-      }
-    } catch (_) { }
-  }
-
+/**
+ * Load a course from the caller's own company database.
+ *
+ * Every company has its own database, so a course that is not in this one does not exist for the
+ * caller. Never look in another company's database, or in the default one, as a fallback.
+ */
+export async function findCompanyCourse(courseId, companyPrisma, include = null) {
+  const targetPrisma = companyPrisma || prisma;
+  const course = await targetPrisma.course.findUnique({
+    where: { id: String(courseId) },
+    ...(include ? { include } : {}),
+  });
   return { course, targetPrisma };
 }
 
-// Helper to verify student course assignment access
-const checkCourseAccess = async (req, courseId, customPrisma = null) => {
-  if (req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN') return true;
-  if (!req.user || req.user.id === 'guest-student') return true; // Guest / preview access
-  const targetPrisma = customPrisma || req.prisma || prisma;
+/** Admins may open every course of their company; learners only courses assigned to them. */
+async function checkCourseAccess(req, courseId) {
+  const role = String(req.user?.role || '').toUpperCase();
+  if (['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN'].includes(role)) return true;
+
+  const targetPrisma = req.prisma || prisma;
   const userIds = await resolveUserIdentifiers(req.user, targetPrisma);
-  if (userIds.length === 0) return true;
+  if (userIds.length === 0) return false;
 
+  // A course assigned to nobody is open to the whole company.
+  const totalAssignments = await targetPrisma.userCourseAssignment.count({ where: { courseId } });
+  if (totalAssignments === 0) return true;
+
+  const assignment = await targetPrisma.userCourseAssignment.findFirst({
+    where: { userId: { in: userIds }, courseId },
+  });
+  return Boolean(assignment);
+}
+
+async function requireCompanyCourse(req, res, next) {
   try {
-    // If course has no assignments defined, treat as open company course
-    const totalAssignments = await targetPrisma.userCourseAssignment.count({
-      where: { courseId }
-    }).catch(() => 0);
-    if (totalAssignments === 0) return true;
-
-    const assignment = await targetPrisma.userCourseAssignment.findFirst({
-      where: {
-        userId: { in: userIds },
-        courseId,
-      },
-    });
-    return Boolean(assignment);
-  } catch (_) {
-    return true;
+    const courseId = String(req.params.id);
+    const course = await (req.prisma || prisma).course.findUnique({ where: { id: courseId }, select: { id: true } });
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    if (!(await checkCourseAccess(req, courseId))) {
+      return res.status(403).json({ error: 'Access denied. You are not assigned to this course.' });
+    }
+    return next();
+  } catch (err) {
+    console.error('[Courses] Access check failed:', err);
+    return res.status(500).json({ error: 'Could not check access to this course.' });
   }
-};
+}
 
 // Helper to synchronize and ensure both curriculum (modules) and lessons are properly structured
 export function synchronizeCurriculumStructure(curriculum, courseTitle = 'Course') {
@@ -2162,9 +2108,9 @@ router.get('/', authenticateToken, async (req, res) => {
 });
 
 // 3. Get specific course details (verifying assignment for students)
-router.get('/:id', optionalAuthenticateToken, async (req, res) => {
+router.get('/:id', ...companyCourse, async (req, res) => {
   try {
-    const { course, targetPrisma } = await findCourseAcrossTenants(
+    const { course } = await findCompanyCourse(
       req.params.id,
       req.prisma || prisma,
       {
@@ -2195,11 +2141,6 @@ router.get('/:id', optionalAuthenticateToken, async (req, res) => {
 
     if (!course) {
       return res.status(404).json({ error: 'Course not found.' });
-    }
-
-    const hasAccess = await checkCourseAccess(req, course.id, targetPrisma);
-    if (!hasAccess && req.user?.role !== 'ADMIN') {
-      return res.status(403).json({ error: 'Access denied. You are not assigned to this course.' });
     }
 
     let curriculumData = typeof course.curriculum === 'string'
@@ -2557,9 +2498,9 @@ function synthesizeLessonFromDbChunks(lessonTitle, chunks, courseTitle = '', mat
 }
 
 // Trigger parallel multilingual chunk pre-translation for an existing course
-router.post('/:id/pretranslate', authenticateToken, async (req, res) => {
+router.post('/:id/pretranslate', ...companyCourse, async (req, res) => {
   try {
-    const { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
     const langs = Array.isArray(req.body?.languages) && req.body.languages.length > 0
       ? req.body.languages
@@ -2577,9 +2518,9 @@ router.post('/:id/pretranslate', authenticateToken, async (req, res) => {
 });
 
 // Available languages and cached translation coverage for a course
-router.get('/:id/languages', optionalAuthenticateToken, async (req, res) => {
+router.get('/:id/languages', ...companyCourse, async (req, res) => {
   try {
-    const { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
     await vectorChunkService.ensureColumnsExist(targetPrisma);
     const cachedCounts = await targetPrisma.$queryRawUnsafe(
@@ -2599,9 +2540,9 @@ router.get('/:id/languages', optionalAuthenticateToken, async (req, res) => {
 });
 
 // Fetch (or generate on demand) chunk-level translations for a single lesson
-router.get('/:id/lessons/:lessonId/translation', optionalAuthenticateToken, async (req, res) => {
+router.get('/:id/lessons/:lessonId/translation', ...companyCourse, async (req, res) => {
   try {
-    const { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
     const langInfo = resolveLanguageInfo(req.query.language || req.user?.preferredLanguage);
     const version = Number(req.query.version) || 1;
@@ -2644,9 +2585,9 @@ router.get('/:id/lessons/:lessonId/translation', optionalAuthenticateToken, asyn
 });
 
 // Fetch or generate translation for a single source chunk
-router.get('/:id/chunks/:chunkId/translation', optionalAuthenticateToken, async (req, res) => {
+router.get('/:id/chunks/:chunkId/translation', ...companyCourse, async (req, res) => {
   try {
-    const { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
     const langInfo = resolveLanguageInfo(req.query.language || req.user?.preferredLanguage);
     const version = Number(req.query.version) || 1;
@@ -2667,9 +2608,9 @@ router.get('/:id/chunks/:chunkId/translation', optionalAuthenticateToken, async 
   }
 });
 
-router.post('/:id/chunks/:chunkId/translate', optionalAuthenticateToken, async (req, res) => {
+router.post('/:id/chunks/:chunkId/translate', ...companyCourse, async (req, res) => {
   try {
-    const { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
     const langInfo = resolveLanguageInfo(req.body.language || req.user?.preferredLanguage);
     const version = Number(req.body.version) || 1;
@@ -2694,7 +2635,7 @@ router.post('/:id/chunks/:chunkId/translate', optionalAuthenticateToken, async (
 
 // 4. Generate AI concept explanation for a specific lesson/chapter using RAG Vector DB with Database Persistence Cache
 // Live class: ARIA checks a student's answer to a beat's check question and replies with short feedback.
-router.post('/:id/lessons/:lessonId/check-answer', optionalAuthenticateToken, async (req, res) => {
+router.post('/:id/lessons/:lessonId/check-answer', ...companyCourse, async (req, res) => {
   try {
     const { question, answer, beatIndex, beatNarration, language, aiName } = req.body || {};
     if (!String(question || '').trim() || !String(answer || '').trim()) {
@@ -2706,7 +2647,7 @@ router.post('/:id/lessons/:lessonId/check-answer', optionalAuthenticateToken, as
     let lessonTitle = '';
     let narration = String(beatNarration || '');
     try {
-      const { course } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
+      const { course } = await findCompanyCourse(req.params.id, req.prisma);
       const curr = typeof course?.curriculum === 'string' ? JSON.parse(course.curriculum) : (course?.curriculum || {});
       const lesson = (curr.lessons || []).find((l) => String(l.id) === String(req.params.lessonId));
       lessonTitle = lesson?.title || '';
@@ -2732,29 +2673,12 @@ router.post('/:id/lessons/:lessonId/check-answer', optionalAuthenticateToken, as
   }
 });
 
-router.post('/:id/lessons/:lessonId/explain', optionalAuthenticateToken, (req, res) => explainLessonHandler(req, res));
+router.post('/:id/lessons/:lessonId/explain', ...companyCourse, (req, res) => explainLessonHandler(req, res));
 
 async function explainLessonHandler(req, res) {
   const fetchStartTime = Date.now();
   try {
-    let { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
-
-    if (!course) {
-      course = {
-        id: req.params.id,
-        title: req.body.courseTitle || req.body.lessonTitle || 'this course',
-        curriculum: null
-      };
-    }
-
-    if (course.createdAt) {
-      try {
-        const hasAccess = await checkCourseAccess(req, course.id);
-        if (!hasAccess && req.user?.role !== 'ADMIN') {
-          console.log(`[Lesson Explain] Student ${req.user?.id || 'guest'} accessing course ${course.id}`);
-        }
-      } catch (_) { }
-    }
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
 
     const { lessonTitle, language } = req.body;
     const lessonIdStr = String(req.params.lessonId);
@@ -3118,26 +3042,9 @@ function isRawSlideBulletNoise(text) {
 }
 
 // 4c. Generate structured Qwen explanation for a specific page/slide in the universal document viewer
-router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req, res) => {
+router.post('/:id/page/:pageNum/explain', ...companyCourse, async (req, res) => {
   try {
-    let { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
-
-    if (!course) {
-      course = {
-        id: req.params.id,
-        title: req.body.courseTitle || 'this course',
-        curriculum: null
-      };
-    }
-
-    if (course.createdAt) {
-      try {
-        const hasAccess = await checkCourseAccess(req, course.id);
-        if (!hasAccess && req.user?.role !== 'ADMIN') {
-          console.log(`[Page Explain] Student ${req.user?.id || 'guest'} accessing course ${course.id}`);
-        }
-      } catch (_) { }
-    }
+    const { course } = await findCompanyCourse(req.params.id, req.prisma);
 
     const pageNum = parseInt(req.params.pageNum, 10) || 1;
     const { language } = req.body;
@@ -3310,26 +3217,9 @@ router.post('/:id/page/:pageNum/explain', optionalAuthenticateToken, async (req,
 });
 
 // 4b. Generate AI Assessment Quiz for a specific lesson/chapter using RAG Vector DB
-router.post('/:id/lessons/:lessonId/quiz', optionalAuthenticateToken, async (req, res) => {
+router.post('/:id/lessons/:lessonId/quiz', ...companyCourse, async (req, res) => {
   try {
-    let { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
-
-    if (!course) {
-      course = {
-        id: req.params.id,
-        title: req.body.courseTitle || req.body.lessonTitle || 'this course',
-        curriculum: null
-      };
-    }
-
-    if (course.createdAt) {
-      try {
-        const hasAccess = await checkCourseAccess(req, course.id);
-        if (!hasAccess && req.user?.role !== 'ADMIN') {
-          console.log(`[Lesson Explain] Student ${req.user?.id || 'guest'} accessing course ${course.id}`);
-        }
-      } catch (_) { }
-    }
+    const { course } = await findCompanyCourse(req.params.id, req.prisma);
 
     const { lessonTitle, language } = req.body;
     if (!lessonTitle) {
@@ -3562,31 +3452,9 @@ function buildGroundedTutorFallback(chunks, langCode = 'en') {
   return TUTOR_RETRY_NOTICE[langCode] || TUTOR_RETRY_NOTICE.en;
 }
 
-router.post('/:id/chat', optionalAuthenticateToken, async (req, res) => {
+router.post('/:id/chat', ...companyCourse, async (req, res) => {
   try {
-    let { course, targetPrisma } = await findCourseAcrossTenants(req.params.id, req.prisma || prisma, null);
-
-    // 4. Resilient Pedagogical Fallback: If course record is not in DB (e.g. preview, client-cached, or test mode),
-    // NEVER throw a 404 dead end. Construct an operational course context so the AI Teacher answers the student!
-    if (!course) {
-      course = {
-        id: req.params.id,
-        title: req.body.courseTitle || req.body.lessonTitle || 'this course',
-        description: req.body.currentConcept || '',
-        curriculum: null
-      };
-    }
-
-    // Access check: only enforce for real database courses when assignments table is active
-    if (course.createdAt) {
-      try {
-        const hasAccess = await checkCourseAccess(req, course.id);
-        if (!hasAccess && req.user?.role !== 'ADMIN') {
-          // Log notice but continue to provide learning answers during active player session
-          console.log(`[Tutor Chat] Student ${req.user?.id || 'guest'} accessing course ${course.id}`);
-        }
-      } catch (_) { }
-    }
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
 
     const { message, moduleTitle, lessonId, lessonTitle, slideNumber, slideContent, previousExplanation, currentConcept, language, conversationHistory, conversationId } = req.body;
     if (!message) {
@@ -3795,14 +3663,14 @@ Deliver your expert teacher explanation in ${targetLanguage} (2 to 3 spoken sent
 });
 
 // 6. Admin: Update a course module details (and optionally replace document)
-router.put('/:id', authenticateToken, requireRole(['ADMIN']), courseUpload.single('file'), async (req, res) => {
+router.put('/:id', authenticateToken, requireRole(['ADMIN']), requireCompanyCourse, courseUpload.single('file'), async (req, res) => {
   req.setTimeout(300000);
   res.setTimeout(300000);
   let backgroundProcessingStarted = false;
   try {
     const courseId = req.params.id;
     const { title, description, curriculum } = req.body;
-    const { course: existingCourse, targetPrisma } = await findCourseAcrossTenants(courseId, req.prisma || prisma, null);
+    const { course: existingCourse, targetPrisma } = await findCompanyCourse(courseId, req.prisma);
 
     if (!existingCourse) {
       return res.status(404).json({ error: 'Course not found.' });
@@ -3957,7 +3825,8 @@ router.put('/:id', authenticateToken, requireRole(['ADMIN']), courseUpload.singl
 });
 
 // 6b. Admin: Delete a course module
-router.delete('/:id', authenticateToken, requireRole(['ADMIN']), async (req, res) => {
+// The course check comes first: this also deletes files from disk by course id.
+router.delete('/:id', authenticateToken, requireRole(['ADMIN']), requireCompanyCourse, async (req, res) => {
   try {
     const courseId = req.params.id;
     console.log(`[Courses] Admin deleting course ID: ${courseId}`);

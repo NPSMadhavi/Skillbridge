@@ -2449,9 +2449,7 @@ const CoursePlayer = ({
     if (typeof url === 'string') {
       if (url.startsWith('data:')) return url;
       if (url.startsWith('http://') || url.startsWith('https://')) return url;
-      if (url.startsWith('/api')) {
-        return url;
-      }
+      if (url.startsWith('/api')) return api.getAuthenticatedMediaUrl(url);
     }
     return url;
   };
@@ -3401,7 +3399,7 @@ const CoursePlayer = ({
                 <video
                   ref={videoPlayerRef}
                   key={`${activeLanguageVideo.language}-${activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url}`}
-                  src={api.getAuthenticatedVideoUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
+                  src={api.getAuthenticatedMediaUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
                   preload="auto"
                   controls
                   playsInline
@@ -3469,7 +3467,7 @@ const CoursePlayer = ({
                   {(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl) && (
                     <track
                       kind="subtitles"
-                      src={api.getAuthenticatedVideoUrl(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl)}
+                      src={api.getAuthenticatedMediaUrl(activeLanguageVideo.subtitleUrl || activeLanguageVideo.vttUrl)}
                       srcLang={activeLanguageVideo.language || selectedLanguageCode}
                       label={currentLangObj.native || selectedLanguageCode.toUpperCase()}
                       default
@@ -3511,7 +3509,7 @@ const CoursePlayer = ({
                   </label>
                   {activeLanguageVideo?.srtUrl && (
                     <a
-                      href={api.getAuthenticatedVideoUrl(activeLanguageVideo.srtUrl)}
+                      href={api.getAuthenticatedMediaUrl(activeLanguageVideo.srtUrl)}
                       download={`${activeLanguageVideo.language}.srt`}
                       className="font-semibold text-slate-600 hover:text-[#ff8c21] transition"
                     >

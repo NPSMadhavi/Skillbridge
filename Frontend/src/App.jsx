@@ -20,7 +20,7 @@ import MyCertificates from './pages/MyCertificates'
 import SuperAdminLogin from './pages/superAdmin/SuperAdminLogin'
 import SuperAdminDashboard from './pages/superAdmin/SuperAdminDashboard'
 import { courses as defaultCourses } from './data/courses'
-import { api } from './services/api'
+import { api, clearCourseClientCache } from './services/api'
 import { clearStoredLanguage, hasStoredLanguage } from './utils/language'
 import { cleanUnsupportedWords } from './utils/textCleaner'
 import { clearStudentSession, isStudentAuthenticated, getStudentUser } from './utils/authSession'
@@ -179,6 +179,7 @@ const StudentShell = ({ children, searchQuery, setSearchQuery }) => {
         onLogoClick={() => navigate('/')}
         onLogout={() => {
           clearStudentSession()
+          clearCourseClientCache()
           clearStoredLanguage()
           navigate('/login')
         }}
@@ -192,6 +193,11 @@ const StudentShell = ({ children, searchQuery, setSearchQuery }) => {
     </div>
   )
 }
+
+// Signed-in learners only
+const RequireStudent = ({ children }) => (
+  isStudentAuthenticated() ? children : <Navigate to="/login" replace />
+)
 
 // Course Player Page Route Component
 const CoursePlayerRoute = () => {
@@ -224,11 +230,14 @@ const CoursePlayerRoute = () => {
       .catch(err => {
         if (controller.signal.aborted) return;
         console.error("Failed to load course details for player:", err);
+        // Refused by the server: a cached copy must not stay open. Other failures (offline,
+        // server restarting) keep it.
+        const refused = [401, 403, 404].includes(err.status);
         setCourse(prev => {
-          if (!prev) {
+          if (!prev || refused) {
             setAccessError(err.message || 'Access denied. You are not assigned to this course.');
           }
-          return prev;
+          return refused ? null : prev;
         });
         setLoading(false);
       });
@@ -511,9 +520,9 @@ function App() {
           }
         />
 
-        <Route path="/play/:id" element={<CoursePlayerRoute />} />
-        <Route path="/assessment/:id" element={<AssessmentRoute />} />
-        <Route path="/certificates" element={<MyCertificates />} />
+        <Route path="/play/:id" element={<RequireStudent><CoursePlayerRoute /></RequireStudent>} />
+        <Route path="/assessment/:id" element={<RequireStudent><AssessmentRoute /></RequireStudent>} />
+        <Route path="/certificates" element={<RequireStudent><MyCertificates /></RequireStudent>} />
 
         {/* Admin Routes with Explicit Paths */}
         <Route path="/admin" element={<AdminLoginRoute />} />

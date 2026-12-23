@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import logo from '../assets/SkillBridge_AI.png'
-import { api } from '../services/api'
+import { api, clearCourseClientCache } from '../services/api'
 import { persistLanguageSelection, readStoredLanguageCode } from '../utils/language'
 
 function restoreLanguageAfterLogin(user) {
@@ -153,6 +153,7 @@ const Login = ({ onSuccess }) => {
         token: res.token,
         loggedInAt: Date.now()
       })
+      clearCourseClientCache()
       sessionStorage.setItem('skillbridge_user', userPayload)
       localStorage.setItem('skillbridge_user', userPayload)
       sessionStorage.setItem('skillbridge_tenant', effectiveTenant)
@@ -298,6 +299,7 @@ const Login = ({ onSuccess }) => {
         token: res.token,
         loggedInAt: Date.now()
       })
+      clearCourseClientCache()
       sessionStorage.setItem('skillbridge_user', userPayload)
       localStorage.setItem('skillbridge_user', userPayload)
       sessionStorage.setItem('skillbridge_tenant', effectiveTenant)

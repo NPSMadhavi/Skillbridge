@@ -425,11 +425,11 @@ const VideoDashboard = ({ courseId, onClose }) => {
                       controls
                       preload="metadata"
                       className="h-full w-full"
-                      src={api.getAuthenticatedVideoUrl(selected.videoUrl)}
+                      src={api.getAuthenticatedMediaUrl(selected.videoUrl)}
                     >
                       {selected.subtitleUrl && (
                         <track kind="subtitles" srcLang={selected.languageCode} label={String(selected.languageCode).toUpperCase()}
-                          src={api.getAuthenticatedVideoUrl(selected.subtitleUrl)} default />
+                          src={api.getAuthenticatedMediaUrl(selected.subtitleUrl)} default />
                       )}
                     </video>
                   </div>

@@ -13,7 +13,7 @@ const getApiBaseUrl = () => {
 
 const API_BASE_URL = getApiBaseUrl();
 
-const clearCourseClientCache = () => {
+export const clearCourseClientCache = () => {
   try {
     if (typeof window !== 'undefined') {
       if (window.__courseCache instanceof Map) {
@@ -930,8 +930,10 @@ export const api = {
       headers: getHeaders(false),
     });
     if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Failed to fetch course details.');
+      const err = await res.json().catch(() => ({}));
+      const error = new Error(err.error || 'Failed to fetch course details.');
+      error.status = res.status;
+      throw error;
     }
     const data = await res.json();
     try {
@@ -1317,7 +1319,8 @@ export const api = {
     return `${apiRoot}${url.startsWith('/') ? '' : '/'}${url}`;
   },
 
-  getAuthenticatedVideoUrl: (url) => {
+  // Videos and images load through plain tags, which cannot send an Authorization header.
+  getAuthenticatedMediaUrl: (url) => {
     if (!url) return '';
     const resolved = /^https?:\/\//i.test(url)
       ? url
