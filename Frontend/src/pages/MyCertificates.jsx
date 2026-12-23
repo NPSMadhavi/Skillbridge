@@ -36,6 +36,7 @@ const MyCertificates = () => {
             id: c.id,
             title: c.title,
             instructor: 'ARIA AI Tutor',
+            lessonsCount: c.lessonsCount || c.lessons?.length || 0,
             isCustom: true
           })),
           ...defaultCourses.map(c => ({
@@ -43,7 +44,8 @@ const MyCertificates = () => {
             title: c.title,
             instructor: c.instructor || 'Dr Shaan Sha',
             isCustom: false,
-            lessons: c.lessons
+            lessons: c.lessons,
+            lessonsCount: c.lessons?.length || 0
           }))
         ]
 
@@ -54,12 +56,14 @@ const MyCertificates = () => {
           let isCompleted = false
           let userScore = 80
           let completedAtDate = null
+          // An unknown lesson count (0) must never count as finished.
+          const finishedAll = (ids) => courseItem.lessonsCount > 0 && Array.isArray(ids) && ids.length >= courseItem.lessonsCount
 
           // Only query backend API for custom courses that the student was assigned to
           if (courseItem.isCustom) {
             try {
               const prog = await api.getCourseProgress(courseItem.id)
-              if (prog && (prog.completed || (prog.completedLessonIds && prog.completedLessonIds.length >= lessonsCount))) {
+              if (prog && (prog.completed || finishedAll(prog.completedLessonIds))) {
                 isCompleted = true
                 userScore = prog.progress || 80
                 if (prog.updatedAt) {
@@ -77,7 +81,7 @@ const MyCertificates = () => {
               const saved = localStorage.getItem(storageKey) || (userId === 'guest' ? localStorage.getItem(`skillbridge_progress_${courseItem.id}`) : null)
               if (saved) {
                 const parsed = JSON.parse(saved)
-                if (Array.isArray(parsed) && parsed.length >= lessonsCount) {
+                if (finishedAll(parsed)) {
                   isCompleted = true
                   const storedDate = localStorage.getItem(`skillbridge_completed_date_${userId}_${courseItem.id}`) ||
                     localStorage.getItem(`skillbridge_completed_date_${courseItem.id}`)

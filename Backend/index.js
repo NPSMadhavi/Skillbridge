@@ -17,16 +17,12 @@ import videosRoutes from './routes/videos.js';
 import {
   getGatewayBaseUrl,
   getPythonServiceUrl,
-  getChatGatewayVarName,
-  getPythonServiceVarName,
-  getGatewayApiKey,
-  getApiKeyVarName
+  getChatGatewayVarName
 } from './config/gateway.js';
 import { resolveTenant } from './middleware/tenantMiddleware.js';
 import { generalApiLimiter } from './middleware/rateLimiter.js';
 import prisma from './config/prisma.js';
 import masterPrisma from './config/masterPrisma.js';
-import aiService from './services/aiService.js';
 import { tenantService } from './services/tenantService.js';
 import { ensureMasterDatabase } from './services/masterDatabaseService.js';
 import { runDailyBackup } from './scripts/daily_backup.js';
@@ -368,18 +364,6 @@ app.use((err, req, res, next) => {
 // ============================================================
 // START SERVER
 // ============================================================
-
-function getUrlHost(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return '(not set)';
-  try {
-    const trimmed = rawUrl.trim();
-    const hasProtocol = /^https?:\/\//i.test(trimmed);
-    const parsed = new URL(hasProtocol ? trimmed : `http://${trimmed}`);
-    return parsed.host;
-  } catch {
-    return '(invalid url)';
-  }
-}
 
 const server = app.listen(PORT, async () => {
   // Execute comprehensive startup diagnostics across all subsystems

@@ -47,8 +47,7 @@ router.get('/synthesize', async (req, res) => {
   } catch (error) {
     console.warn('[TTS Endpoint:GET] Neural synthesis notice:', error.message);
     res.status(502).json({
-      error: 'Neural TTS service unavailable',
-      details: error.message
+      error: 'Neural TTS service unavailable'
     });
   }
 });
@@ -84,8 +83,7 @@ router.post('/synthesize', async (req, res) => {
   } catch (error) {
     console.warn('[TTS Endpoint:POST] Neural synthesis notice:', error.message);
     res.status(502).json({
-      error: 'Neural TTS service unavailable',
-      details: error.message
+      error: 'Neural TTS service unavailable'
     });
   }
 });
@@ -111,7 +109,8 @@ router.get('/audio', async (req, res) => {
     res.setHeader('X-Cache', result.fromCache ? 'HIT' : 'MISS');
     return res.end(result.buffer);
   } catch (error) {
-    res.status(502).json({ error: 'Neural TTS service unavailable', details: error.message });
+    console.error('[TTS] Cached audio failed:', error);
+    res.status(502).json({ error: 'Neural TTS service unavailable' });
   }
 });
 
@@ -131,7 +130,8 @@ router.post('/generate', async (req, res) => {
       bytes: result.buffer.length,
     });
   } catch (error) {
-    res.status(502).json({ error: 'Neural TTS generation failed', details: error.message });
+    console.error('[TTS] Generation failed:', error);
+    res.status(502).json({ error: 'Neural TTS generation failed' });
   }
 });
 
@@ -166,7 +166,8 @@ router.post('/ssml', (req, res) => {
       prosody: microsoftNeuralTts.calculateProsody({ language, gender, rate, pitch, volume })
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[TTS] SSML failed:', err);
+    res.status(500).json({ error: 'Failed to build the speech markup.' });
   }
 });
 

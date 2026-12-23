@@ -40,7 +40,7 @@ export default function AdminManagement() {
     setLoading(true);
     setError('');
     try {
-      const data = await api.getCompanyAdmins();
+      const data = await api.getOwnCompanyAdmins();
       setAdmins(data.admins || []);
       setTenantCode(data.tenantCode || '');
       setCurrentAdminEmail(data.currentAdminEmail || '');

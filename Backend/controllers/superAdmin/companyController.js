@@ -1,4 +1,5 @@
 import { tenantService } from '../../services/tenantService.js';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 export const checkSlug = async (req, res) => {
   try {
@@ -6,7 +7,7 @@ export const checkSlug = async (req, res) => {
     res.json(result);
   } catch (error) {
     console.error('Check slug error:', error);
-    res.status(500).json({ error: error.message || 'Failed to check slug availability.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to check slug availability.') });
   }
 };
 
@@ -16,7 +17,7 @@ export const listCompanies = async (req, res) => {
     res.json({ companies });
   } catch (error) {
     console.error('List companies error:', error);
-    res.status(500).json({ error: error.message || 'Failed to retrieve companies.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to retrieve companies.') });
   }
 };
 
@@ -56,7 +57,7 @@ export const createCompany = async (req, res) => {
     });
   } catch (error) {
     console.error('Create company error:', error);
-    res.status(400).json({ error: error.message || 'Failed to create company.' });
+    res.status(400).json({ error: publicErrorMessage(error, 'Failed to create company.') });
   }
 };
 
@@ -66,7 +67,7 @@ export const getCompany = async (req, res) => {
     res.json({ company });
   } catch (error) {
     console.error('Get company error:', error);
-    res.status(404).json({ error: error.message || 'Company not found.' });
+    res.status(404).json({ error: publicErrorMessage(error, 'Company not found.') });
   }
 };
 
@@ -77,7 +78,7 @@ export const updateStatus = async (req, res) => {
     res.json({ message: 'Company status updated successfully.', company });
   } catch (error) {
     console.error('Update company status error:', error);
-    res.status(400).json({ error: error.message || 'Failed to update company status.' });
+    res.status(400).json({ error: publicErrorMessage(error, 'Failed to update company status.') });
   }
 };
 
@@ -87,7 +88,7 @@ export const updateCompany = async (req, res) => {
     res.json({ message: 'Company updated successfully.', company });
   } catch (error) {
     console.error('Update company error:', error);
-    res.status(400).json({ error: error.message || 'Failed to update company.' });
+    res.status(400).json({ error: publicErrorMessage(error, 'Failed to update company.') });
   }
 };
 
@@ -99,7 +100,7 @@ export const deleteCompany = async (req, res) => {
     res.json(result);
   } catch (error) {
     console.error('Delete company error:', error);
-    res.status(400).json({ error: error.message || 'Failed to delete company.' });
+    res.status(400).json({ error: publicErrorMessage(error, 'Failed to delete company.') });
   }
 };
 
@@ -109,7 +110,7 @@ export const getCompanyAdmins = async (req, res) => {
     res.json(data);
   } catch (error) {
     console.error('Get company admins error:', error);
-    res.status(400).json({ error: error.message || 'Failed to retrieve company administrators.' });
+    res.status(400).json({ error: publicErrorMessage(error, 'Failed to retrieve company administrators.') });
   }
 };
 
@@ -126,6 +127,6 @@ export const changeCompanyAdminPassword = async (req, res) => {
     res.json(result);
   } catch (error) {
     console.error('Change company admin password error:', error);
-    res.status(400).json({ error: error.message || 'Failed to change company admin password.' });
+    res.status(400).json({ error: publicErrorMessage(error, 'Failed to change company admin password.') });
   }
 };

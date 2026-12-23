@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import pythonService from '../services/pythonService.js';
 import { tenantService } from '../services/tenantService.js';
 import { JWT_SECRET } from '../config/jwtConfig.js';
+import { publicErrorMessage } from '../utils/publicError.js';
 
 export const passwordLogin = async (req, res) => {
   const { email, password } = req.body;
@@ -220,6 +221,6 @@ export const faceLogin = async (req, res) => {
     console.error('Face login error:', error);
     // Return friendly 401 on face recognition failures rather than raw 422 or 500
     const status = error.statusCode === 422 ? 401 : (error.statusCode || 401);
-    res.status(status).json({ error: error.message || 'Face verification failed. Please try again or log in with credentials.' });
+    res.status(status).json({ error: publicErrorMessage(error, 'Face verification failed. Please try again or log in with credentials.') });
   }
 };

@@ -436,7 +436,8 @@ export const api = {
 
 
   // Company Admin Management
-  getCompanyAdmins: async () => {
+  // The signed-in admin's own company; super admins use getCompanyAdmins(id).
+  getOwnCompanyAdmins: async () => {
     const res = await fetch(`${API_BASE_URL}/admin/admins`, {
       method: 'GET',
       headers: getHeaders(true),

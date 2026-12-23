@@ -29,8 +29,8 @@ function loadLecturePromptTemplate() {
 function fillTemplate(template, values) {
   return template.replace(/\{\{\s*([A-Z_]+)\s*\}\}/g, (match, key) => (key in values ? String(values[key]) : match));
 }
-import { detectDominantScript, resolveLanguageInfo } from '../utils/language.js';
-import microsoftNeuralTts, { VOICE_CONFIG, PRONUNCIATION_DICTIONARY } from './microsoftNeuralTtsService.js';
+import { resolveLanguageInfo } from '../utils/language.js';
+import microsoftNeuralTts from './microsoftNeuralTtsService.js';
 
 const wordsOf = (text) => String(text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 const stemOf = (w) => w.slice(0, 5);

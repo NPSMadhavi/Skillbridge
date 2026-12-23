@@ -20,9 +20,10 @@ import tenantService from '../services/tenantService.js';
 import { authenticateToken, optionalAuthenticateToken, requireRole } from '../middleware/auth.js';
 import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
 import { cleanUnsupportedWords, stripSlidePlaceholders, isBinaryNoiseText, isPlaceholderTitle } from '../utils/contentQuality.js';
-import { getGatewayBaseUrl, getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
+import { getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
 import aiConfig, { openAiReady } from '../config/aiConfig.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
+import { publicErrorMessage } from '../utils/publicError.js';
 
 const router = express.Router();
 const upload = multer({
@@ -774,7 +775,7 @@ router.post('/upload', authenticateToken, requireRole(['ADMIN']), courseUpload.s
 
     if (!res.headersSent) {
       res.status(500).json({
-        error: error.message || 'Failed to submit document for centralized processing.',
+        error: publicErrorMessage(error, 'Failed to submit document for centralized processing.'),
       });
     }
   }
@@ -865,7 +866,7 @@ router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), a
     });
   } catch (err) {
     console.error('[VideoGen] Failed to trigger generation:', err);
-    return res.status(500).json({ error: err.message || 'Failed to queue video generation.' });
+    return res.status(500).json({ error: publicErrorMessage(err, 'Failed to queue video generation.') });
   }
 });
 
@@ -1460,7 +1461,7 @@ router.post('/manual', authenticateToken, requireRole(['ADMIN']), async (req, re
     });
   } catch (error) {
     console.error('Failed to create manual course:', error);
-    res.status(500).json({ error: error.message || 'Failed to create manual course.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to create manual course.') });
   }
 });
 
@@ -1534,7 +1535,6 @@ export async function findCourseAcrossTenants(courseId, initialPrisma, includeOp
       ...(includeOptions ? { include: includeOptions } : {})
     });
     if (course) {
-      courseTenantCache.set(courseId, { tenantCode: 'active', time: Date.now() });
       return { course, targetPrisma };
     }
   } catch (_) { }
@@ -2571,7 +2571,8 @@ router.post('/:id/pretranslate', authenticateToken, async (req, res) => {
       languages: langs,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Courses] Pretranslate failed:', err);
+    res.status(500).json({ error: 'Failed to start the translation.' });
   }
 });
 
@@ -2592,7 +2593,8 @@ router.get('/:id/languages', optionalAuthenticateToken, async (req, res) => {
     });
     res.json({ courseId: course.id, languages: supported });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Courses] Languages failed:', err);
+    res.status(500).json({ error: 'Failed to load the course languages.' });
   }
 });
 
@@ -2636,7 +2638,8 @@ router.get('/:id/lessons/:lessonId/translation', optionalAuthenticateToken, asyn
       cached: Boolean(result?.cached),
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Courses] Lesson translation failed:', err);
+    res.status(500).json({ error: 'Failed to load the lesson translation.' });
   }
 });
 
@@ -2659,7 +2662,8 @@ router.get('/:id/chunks/:chunkId/translation', optionalAuthenticateToken, async 
     });
     res.json(tr);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Courses] Chunk translation failed:', err);
+    res.status(500).json({ error: 'Failed to load the translation.' });
   }
 });
 
@@ -2683,7 +2687,8 @@ router.post('/:id/chunks/:chunkId/translate', optionalAuthenticateToken, async (
     });
     res.json(tr);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[Courses] Chunk translate failed:', err);
+    res.status(500).json({ error: 'Failed to translate this section.' });
   }
 });
 
@@ -2771,29 +2776,6 @@ async function explainLessonHandler(req, res) {
     if (!effectiveLessonTitle) {
       return res.status(400).json({ error: 'Lesson title is required.' });
     }
-
-    const isRawSlideBulletNoise = (text) => {
-      if (!text || typeof text !== 'string') return true;
-      const lower = text.toLowerCase();
-      if (
-        lower.includes('[visual content') ||
-        lower.includes('full slide presentation') ||
-        lower.includes('natsteel natsteel') ||
-        lower.includes('--- slide') ||
-        lower.includes('[speaker notes') ||
-        /[=]\s*n\s*@\s*\\\s*qi/i.test(text) ||
-        /^(?:concept|topic|subtopic|semantic summary|source slides|chunk index):/im.test(text)
-      ) {
-        return true;
-      }
-      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-      const bulletOrNumLines = lines.filter(l => /^[-*•➔]\s+/.test(l) || /^\d+[.)]?\s+[A-Z]/.test(l));
-      if (lines.length >= 2 && bulletOrNumLines.length >= Math.ceil(lines.length * 0.6)) {
-        return true;
-      }
-      const words = text.trim().split(/\s+/).filter(Boolean);
-      return words.length < 35;
-    };
 
     const lessons = Array.isArray(curriculum.lessons) ? curriculum.lessons : [];
     const matchingLesson = lessons.find(lesson => String(lesson.id) === lessonIdStr)
@@ -3109,6 +3091,30 @@ async function explainLessonHandler(req, res) {
     console.error('Failed to generate dynamic lesson guide:', error);
     res.status(500).json({ error: 'Failed to generate custom lesson guide.' });
   }
+}
+
+/** True when a stored explanation is slide text or bullets rather than something a teacher would say. */
+function isRawSlideBulletNoise(text) {
+  if (!text || typeof text !== 'string') return true;
+  const lower = text.toLowerCase();
+  if (
+    lower.includes('[visual content') ||
+    lower.includes('full slide presentation') ||
+    lower.includes('natsteel natsteel') ||
+    lower.includes('--- slide') ||
+    lower.includes('[speaker notes') ||
+    /[=]\s*n\s*@\s*\\\s*qi/i.test(text) ||
+    /^(?:concept|topic|subtopic|semantic summary|source slides|chunk index):/im.test(text)
+  ) {
+    return true;
+  }
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  const bulletOrNumLines = lines.filter(l => /^[-*•➔]\s+/.test(l) || /^\d+[.)]?\s+[A-Z]/.test(l));
+  if (lines.length >= 2 && bulletOrNumLines.length >= Math.ceil(lines.length * 0.6)) {
+    return true;
+  }
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words.length < 35;
 }
 
 // 4c. Generate structured Qwen explanation for a specific page/slide in the universal document viewer
@@ -3945,7 +3951,7 @@ router.put('/:id', authenticateToken, requireRole(['ADMIN']), courseUpload.singl
     }
 
     if (!res.headersSent) {
-      res.status(500).json({ error: error.message || 'Failed to update course module.' });
+      res.status(500).json({ error: publicErrorMessage(error, 'Failed to update course module.') });
     }
   }
 });
@@ -4017,7 +4023,7 @@ router.delete('/:id', authenticateToken, requireRole(['ADMIN']), async (req, res
     res.json({ message: 'Course module deleted successfully.' });
   } catch (error) {
     console.error('Failed to delete course:', error);
-    res.status(500).json({ error: error.message || 'Failed to delete course module.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to delete course module.') });
   }
 });
 

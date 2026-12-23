@@ -42,9 +42,7 @@ export function requestTelemetryMiddleware(req, res, next) {
  */
 export function createRouteTimeout(timeoutMs = 30000, fallbackMessage = 'The request took longer than expected. Please try again.') {
   return (req, res, next) => {
-    let timedOut = false;
     const timer = setTimeout(() => {
-      timedOut = true;
       if (req.abortController) {
         req.abortController.abort(new Error(`Route processing exceeded ${timeoutMs}ms limit.`));
       }

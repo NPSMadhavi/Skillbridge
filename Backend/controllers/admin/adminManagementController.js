@@ -1,5 +1,6 @@
 import prisma from '../../config/prisma.js';
 import bcrypt from 'bcryptjs';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 // Format validation for FIN/NRIC (e.g. S1234567A, T1234567B, F1234567C, G1234567D, M1234567E)
 const NRIC_FIN_REGEX = /^[STFGMstfgm]\d{7}[A-Za-z]$/;
@@ -136,7 +137,7 @@ export const createCompanyAdmin = async (req, res) => {
         error: `An administrator with this ${targetField} already exists in your company.`,
       });
     }
-    res.status(500).json({ error: error.message || 'Failed to create company administrator.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to create company administrator.') });
   }
 };
 

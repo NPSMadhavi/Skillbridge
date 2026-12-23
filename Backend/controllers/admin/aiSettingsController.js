@@ -1,4 +1,5 @@
 import masterPrisma from '../../config/masterPrisma.js';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 /**
  * Get AI Tutor and Wake Word settings for the authenticated company
@@ -100,7 +101,7 @@ export const updateAiSettings = async (req, res) => {
     });
   } catch (error) {
     console.error('Update AI settings error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update AI settings.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to update AI settings.') });
   }
 };
 

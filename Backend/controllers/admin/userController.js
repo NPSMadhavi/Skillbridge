@@ -2,6 +2,7 @@ import prisma from '../../config/prisma.js';
 const NRIC_FIN_REGEX = /^[STFGMstfgm]\d{7}[A-Za-z]$/;
 import bcrypt from 'bcryptjs';
 import pythonService from '../../services/pythonService.js';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 export const checkUserExists = async (req, res) => {
   const { finNumber, email, faceIdData } = req.body;
@@ -64,7 +65,7 @@ export const checkUserExists = async (req, res) => {
     return res.json({ exists: false });
   } catch (error) {
     console.error('Check user exists error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Error checking user duplication.' });
+    res.status(error.statusCode || 500).json({ error: publicErrorMessage(error, 'Error checking user duplication.') });
   }
 };
 
@@ -162,7 +163,8 @@ export const registerUser = async (req, res) => {
         if (err.message && (err.message.includes('already exists') || err.message.includes('already registered'))) {
           return res.status(400).json({ error: err.message });
         }
-        return res.status(422).json({ error: `Face biometric vector enrollment failed: ${err.message}` });
+        console.error('[UserController] Face enrollment failed:', err);
+        return res.status(422).json({ error: `Face enrollment failed: ${publicErrorMessage(err, 'please try again with a clear photo.')}` });
       }
     }
 
@@ -378,7 +380,7 @@ export const updateUser = async (req, res) => {
           if (err.message && (err.message.includes('already exists') || err.message.includes('already registered'))) {
             return res.status(400).json({ error: err.message });
           }
-          return res.status(422).json({ error: `Face biometric vector update failed: ${err.message}` });
+          return res.status(422).json({ error: `Face update failed: ${publicErrorMessage(err, 'please try again with a clear photo.')}` });
         }
       }
     }
@@ -703,7 +705,7 @@ export const deleteUser = async (req, res) => {
     });
   } catch (error) {
     console.error('Delete user error:', error);
-    res.status(500).json({ error: error.message || 'An error occurred while deleting user.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'An error occurred while deleting user.') });
   }
 };
 
@@ -713,7 +715,7 @@ export const startFaceEnrollment = async (req, res) => {
     res.json(session);
   } catch (error) {
     console.error('Start face enrollment error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to start face enrollment session.' });
+    res.status(error.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to start face enrollment session.') });
   }
 };
 
@@ -723,7 +725,7 @@ export const completeFaceEnrollment = async (req, res) => {
     res.json(result);
   } catch (error) {
     console.error('Complete face enrollment error:', error);
-    res.status(error.statusCode || 400).json({ error: error.message || 'Face enrollment verification failed.' });
+    res.status(error.statusCode || 400).json({ error: publicErrorMessage(error, 'Face enrollment verification failed.') });
   }
 };
 

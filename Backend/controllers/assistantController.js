@@ -2,6 +2,7 @@ import masterPrisma from '../config/masterPrisma.js';
 import aiService from '../services/aiService.js';
 import aiConfig from '../config/aiConfig.js';
 import { resolveLanguageInfo } from '../utils/language.js';
+import { publicErrorMessage } from '../utils/publicError.js';
 
 /**
  * Generate normalized wake word phonetic/conversational variants for a given name
@@ -216,7 +217,7 @@ export const updateAssistantSettings = async (req, res) => {
     });
   } catch (error) {
     console.error('[AssistantController] updateAssistantSettings error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update assistant settings.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to update assistant settings.') });
   }
 };
 
@@ -271,7 +272,7 @@ export const askVoiceAssistant = async (req, res) => {
   } catch (error) {
     console.error('[Voice Ask] Error answering question:', error);
     res.status(500).json({
-      error: error.message || 'The AI assistant is temporarily unavailable. Please try again.'
+      error: publicErrorMessage(error, 'The AI assistant is temporarily unavailable. Please try again.')
     });
   }
 };

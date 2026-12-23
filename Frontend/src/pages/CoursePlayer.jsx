@@ -2223,55 +2223,6 @@ const CoursePlayer = ({
     }
   }, [aiTutorName, aiWakeWord])
 
-  // Manual Microphone Button Handler (Optional manual trigger)
-  const toggleRecording = async () => {
-    if (recording) {
-      vadStateRef.current = 'PROCESSING'
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-        try { mediaRecorderRef.current.stop() } catch (e) { }
-      }
-      setRecording(false)
-      return
-    }
-
-    if (playingRef.current) {
-      wasLecturePlayingRef.current = true
-      savedLecturePositionRef.current = currentSentenceIdxRef.current
-      try {
-      if (window._skillbridgeCurrentAudio) {
-        window._skillbridgeCurrentAudio.pause();
-        window._skillbridgeCurrentAudio.currentTime = 0;
-        window._skillbridgeCurrentAudio = null;
-      }
-      window.speechSynthesis.cancel();
-      preloadedAudioMap.current.clear();
-    } catch (e) { }
-      setPlaying(false)
-    }
-
-    setVoiceStatusText(`🎙️ Listening... Speak your question to ${aiTutorName}`)
-    manualRecordingRef.current = true
-    vadStateRef.current = 'RECORDING'
-
-    if (micStreamRef.current && micStreamRef.current.active) {
-      startRecordingStream(micStreamRef.current)
-    } else {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        micStreamRef.current = stream
-        startRecordingStream(stream)
-      } catch (err) {
-        console.error('[LiveTutor] Manual mic access error:', err)
-        alert('Microphone access is required to use voice input.')
-        vadStateRef.current = 'IDLE'
-        setVoiceStatusText('')
-      }
-    }
-  }
-
-
-
-
   const activeLesson = useMemo(
     () => course?.lessons.find((lesson) => lesson.id === activeLessonId) || course?.lessons[0],
     [course, activeLessonId],

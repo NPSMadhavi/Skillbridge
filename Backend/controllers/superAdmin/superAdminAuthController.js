@@ -10,6 +10,7 @@ import {
   getWorkingMasterClient
 } from '../../services/masterDatabaseService.js';
 import crypto from 'crypto';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 export const login = async (req, res) => {
   const { email, password } = req.body;
@@ -53,7 +54,7 @@ export const login = async (req, res) => {
     });
   } catch (error) {
     console.error('Super Admin login error:', error);
-    res.status(500).json({ error: error.message || 'An error occurred during Super Admin login.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'An error occurred during Super Admin login.') });
   }
 };
 
@@ -139,7 +140,7 @@ export const createSuperAdmin = async (req, res) => {
     }
   } catch (error) {
     console.error('Create super admin error:', error);
-    res.status(500).json({ error: error.message || 'Failed to create super admin.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to create super admin.') });
   }
 };
 
@@ -180,6 +181,6 @@ export const deleteSuperAdmin = async (req, res) => {
     res.json({ message: `Super Admin "${target.name || target.email}" deleted successfully.` });
   } catch (error) {
     console.error('Delete super admin error:', error);
-    res.status(500).json({ error: error.message || 'Failed to delete super admin.' });
+    res.status(500).json({ error: publicErrorMessage(error, 'Failed to delete super admin.') });
   }
 };

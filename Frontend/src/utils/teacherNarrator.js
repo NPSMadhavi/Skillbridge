@@ -193,6 +193,4 @@ export function buildTeacherLectureSentences(rawContent, lessonTitle = '', cours
   }
 
   return refinedSentences;
-
-  return refinedSentences;
 }
