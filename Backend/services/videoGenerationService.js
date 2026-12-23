@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { pipeline } from 'stream/promises';
 import { getChatGatewayUrl, getPythonServiceUrl, getGatewayHeaders } from '../config/gateway.js';
+import { zipImages } from './courseImages.js';
 import aiConfig from '../config/aiConfig.js';
 import videoJobStore from './videoJobStore.js';
 
@@ -200,6 +201,7 @@ export async function createVideoJob({
   generateSubtitles = true,
   generateSceneVideos = true,
   scenes = null,
+  images = [],
   voiceGender = aiConfig.video.voiceGender,
 } = {}) {
   const hasScenes = Array.isArray(scenes) && scenes.length > 0;
@@ -214,6 +216,7 @@ export async function createVideoJob({
       language: aiConfig.lecture.baseLanguage,
       text: String(text || '').slice(0, aiConfig.video.maxTextChars),
       ...(hasScenes ? { scenes } : {}),
+      ...(hasScenes && images.length ? { images: images.map(({ id, fileName: file, shows }) => ({ id, file, shows })) } : {}),
     },
     languages: Array.isArray(languages) && languages.length > 0 ? languages : aiConfig.video.languages,
     voice: { gender: voiceGender === 'male' ? 'male' : 'female' },
@@ -227,7 +230,9 @@ export async function createVideoJob({
 
   const form = new FormData();
   form.append('payload_json', JSON.stringify(payload));
-  if (hasFile) {
+  if (hasScenes && images.length) {
+    form.append('file', zipImages(images), 'lesson-images.zip');
+  } else if (hasFile) {
     form.append('file', fs.createReadStream(filePath), path.basename(fileName || filePath));
   }
 
@@ -439,7 +444,7 @@ export function runStatusFromEngine(engineStatus) {
 
 /**
  * Generate one video per lesson (sequentially: the server renders one job at a time).
- * lessons: [{ id, title, number, getBeats: async () => beats[] | null }]
+ * lessons: [{ id, title, number, getBeats: async () => beats[] | null, getImages?: async (beats) => images[] }]
  * Each finished lesson is published right away, so students see videos as they become ready.
  */
 export async function generateAndSyncLessonVideos({
@@ -576,12 +581,19 @@ export async function generateAndSyncLessonVideos({
         const beats = await lesson.getBeats();
         const scenes = beatsToScenes(beats || []);
         if (!scenes.length) throw new Error('No lecture beats for this lesson');
+        let images = [];
+        try {
+          images = (await lesson.getImages?.(beats)) || [];
+        } catch (err) { // the video is still made, with drawings only
+          console.warn(`[VideoGen] ${lessonLabel}: pictures of the course file not used: ${err.message}`);
+        }
 
         // The narration also goes as text, for engines that require a text input next to the scenes.
         const job = await withEngineRetry(() => createVideoJob({
           title: lesson.title,
           text: scenes.map((sc) => sc.narration).join('\n\n'),
           scenes,
+          images,
           languages: jobLangs,
           layout,
           voiceGender,

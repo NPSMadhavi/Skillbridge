@@ -14,6 +14,7 @@ import translationService from '../services/translationService.js';
 import interactiveCourseService from '../services/interactiveCourseService.js';
 import documentExtractor from '../services/documentExtractor.js';
 import { validateDocumentFile, submitDocumentJob, pollDocumentJobResult } from '../services/ubuntuDocumentClient.js';
+import { getLessonImages } from '../services/courseImages.js';
 import videoGenerationService, { VIDEO_TERMINAL_STATUSES } from '../services/videoGenerationService.js';
 import videoJobStore from '../services/videoJobStore.js';
 import tenantService from '../services/tenantService.js';
@@ -596,6 +597,7 @@ export async function generateLessonVideosForCourse({ targetPrisma, courseId, la
       const freshLesson = (freshCurr.lessons || []).find((l) => String(l.id) === String(lesson.id)) || lesson;
       return ensureLessonBeats(targetPrisma, courseId, freshLesson);
     },
+    getImages: (beats) => getLessonImages({ courseId, lesson, beats }),
   }));
   if (!lessons.length) throw new Error('This course has no lessons to make videos for.');
   return videoGenerationService.generateAndSyncLessonVideos({ targetPrisma, courseId, lessons, languages, layout, voiceGender, skipExisting: resume, trigger });

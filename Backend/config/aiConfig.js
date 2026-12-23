@@ -150,6 +150,9 @@ function buildConfig() {
       // Interrupted runs are resumed this long after the backend starts (lets the DB and gateway settle).
       resumeDelayMs: int('VIDEO_RESUME_DELAY_MS', 20000),
       // Longest on-screen caption, in characters (about two short lines).
+      // Pictures of the uploaded file sent with each lesson's video job.
+      imagesPerLesson: Math.max(0, int('VIDEO_IMAGES_PER_LESSON', 12)),
+      imageMaxBytes: int('VIDEO_IMAGE_MAX_BYTES', 8 * 1024 * 1024),
       captionMaxChars: Math.max(20, int('VIDEO_CAPTION_MAX_CHARS', 84)),
       // true: a new or regenerated lesson video waits for an admin to approve it before students
       // see it. false (default): it is published as soon as it is made.

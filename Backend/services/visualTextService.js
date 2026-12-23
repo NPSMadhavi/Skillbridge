@@ -146,7 +146,7 @@ function visionPrompt({ label, fileName, contextText }) {
  * with multipart fields image, question, model.
  * Returns the explanation text, or null when vision is unavailable or the image is decorative.
  */
-export async function analyzeImageWithVision(img, { label = '', fileName = '', contextText = '' } = {}) {
+export async function analyzeImageWithVision(img, { label = '', fileName = '', contextText = '', question = '' } = {}) {
   if (!aiConfig.vision.enabled) return null;
   if (Date.now() < gatewayVisionDisabledUntil) return null;
   const gateway = gatewayBaseUrl();
@@ -170,7 +170,7 @@ export async function analyzeImageWithVision(img, { label = '', fileName = '', c
     filename: img.fileName || 'image.png',
     contentType: img.mimetype || 'image/png'
   });
-  form.append('question', visionPrompt({ label, fileName, contextText }));
+  form.append('question', question || visionPrompt({ label, fileName, contextText }));
   if (aiConfig.vision.model) form.append('model', aiConfig.vision.model);
 
   try {
