@@ -132,8 +132,8 @@ export function splitCaptionText(text, maxChars = aiConfig.video.captionMaxChars
 }
 
 /**
- * SRT -> WebVTT. The video engine wrote one caption per scene (a whole paragraph); each is split
- * into short captions timed by their share of the scene's characters, so they follow the voice.
+ * SRT -> WebVTT. Captions keep the engine's times, which come from the recorded voice. Only a caption
+ * too long to read at once (older videos: one per scene) is split, timed by its share of characters.
  */
 export function srtToVtt(srtContent = '') {
   const blocks = String(srtContent || '').replace(/\r\n?/g, '\n').trim().split(/\n{2,}/);
@@ -147,7 +147,7 @@ export function srtToVtt(srtContent = '') {
     const end = parseTimestamp(endRaw);
     const text = lines.slice(timeIdx + 1).join(' ').trim();
     if (start == null || end == null || !text) continue;
-    const pieces = splitCaptionText(text);
+    const pieces = text.length <= aiConfig.video.captionMaxChars ? [text] : splitCaptionText(text);
     const totalChars = pieces.reduce((n, p) => n + p.length, 0) || 1;
     let t = start;
     pieces.forEach((piece, i) => {

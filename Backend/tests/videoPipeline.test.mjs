@@ -84,6 +84,11 @@ test('captions stay within the caption length and convert to WebVTT', () => {
   assert.ok(vtt.includes('00:00:01.000 --> '));
 });
 
+test('a caption that fits keeps the time the engine measured', () => {
+  const vtt = srtToVtt('1\n00:00:01,000 --> 00:00:05,000\nStop. Look both ways.\n');
+  assert.equal(vtt, 'WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nStop. Look both ways.\n');
+});
+
 test('a lesson never has more parts than beats, whatever its slide sizes', () => {
   for (let seed = 1; seed <= 200; seed += 1) {
     let x = seed;

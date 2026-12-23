@@ -208,7 +208,7 @@ export default function LiveClassStage({
 /**
  * Quick-check card shown over a paused lesson video while ARIA waits for the student's answer.
  */
-export function VideoCheckOverlay({ checkState, tutorName = 'ARIA', onSkip }) {
+export function VideoCheckOverlay({ checkState, tutorName = 'ARIA', onSkip, secondsLeft = null }) {
   if (!checkState) return null;
   return (
     <div className="absolute inset-x-3 bottom-14 z-20 flex justify-center pointer-events-none">
@@ -240,6 +240,9 @@ export function VideoCheckOverlay({ checkState, tutorName = 'ARIA', onSkip }) {
               <button type="button" onClick={onSkip} className="text-xs font-semibold text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer">
                 Skip and continue
               </button>
+            )}
+            {secondsLeft != null && (
+              <span className="text-xs text-slate-400 tabular-nums">The video goes on in {secondsLeft}s</span>
             )}
           </div>
         )}

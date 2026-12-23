@@ -1,11 +1,12 @@
 import { useMemo, useState, useEffect, useRef } from 'react'
 import { api } from '../services/api'
-import VoiceTutorManager, { TutorState, containsWakeWord, extractQuestionFromWakeWord, isNoiseOrHallucination, isDanglingFragment } from '../services/voiceTutorService'
+import VoiceTutorManager, { TutorState, containsStrictWakeWord, containsWakeWord, extractQuestionFromWakeWord, isNoiseOrHallucination, isDanglingFragment } from '../services/voiceTutorService'
 import logo from '../assets/SkillBridge_AI.png'
 import { persistLanguageSelection, readStoredLanguageCode, textMatchesLanguage } from '../utils/language'
 import { cleanUnsupportedWords, cleanForSpeech as cleanSpeechUtil, stripSlidePlaceholders } from '../utils/textCleaner'
 import { buildTeacherLectureSentences } from '../utils/teacherNarrator'
 import { getStudentUser } from '../utils/authSession'
+import { nextPartQuestion, soundsLike } from '../utils/lessonVideo'
 import LipSyncAvatar from '../components/avatar/LipSyncAvatar'
 import { VideoCheckOverlay } from '../components/player/LiveClassStage'
 
@@ -58,6 +59,10 @@ const normalizeLanguageCode = (pref) => {
   if (l === 'en' || l.includes('english')) return 'en';
   return null;
 };
+
+// A part's question waits this long for an answer, then the video goes on by itself.
+const CHECK_QUESTION_WAIT_SEC = 15;
+const MAX_COUNTDOWN_HOLD_SEC = 20;
 
 // In-memory instant client cache for lesson explanations (Key: `${courseId}_${lessonId}_${langCode}`)
 const lessonExplanationClientCache = new Map();
@@ -1165,10 +1170,20 @@ const CoursePlayer = ({
   // Pause it and wait for the answer; resumeLectureFromExactPosition() plays the video again.
   const askedVideoChecksRef = useRef(new Set())
   const autoPlayNextVideoRef = useRef(false)
+  const partQuestionTimerRef = useRef(null)
+  const videoPausedAtRef = useRef(0)
+  // While a question is open the video rests on a frame just inside the part ({ held }) and goes
+  // on from the part's exact end ({ resumeAt }), so nothing is repeated or skipped.
+  const heldFrameRef = useRef(null)
+  const [checkSecondsLeft, setCheckSecondsLeft] = useState(null)
+
+  const isLessonVideoPlaying = () => Boolean(videoPlayerRef.current && !videoPlayerRef.current.paused)
+
+  // Returns whether the question was put to the student (a part may have none).
   const enterVideoCheckWait = (sceneIdx) => {
-    if (!isMountedRef.current || checkPendingRef.current) return
+    if (!isMountedRef.current || checkPendingRef.current) return false
     const scene = videoScenesRef.current[sceneIdx]
-    if (!scene) return
+    if (!scene) return false
     const lesson = activeLessonRef.current
     const langBeats = lesson?.lectureBeats?.[selectedLanguageCode]
     const enBeats = lesson?.lectureBeats?.en
@@ -1176,8 +1191,14 @@ const CoursePlayer = ({
       || langBeats?.[scene.beatIndex]?.check_question
       || enBeats?.[scene.beatIndex]?.check_question
       || ''
-    if (!question) return
-    try { videoPlayerRef.current?.pause() } catch (_) {}
+    if (!question) return false
+    const video = videoPlayerRef.current
+    if (video) {
+      video.pause()
+      const resumeAt = Number(scene.end)
+      const held = Math.max(Number(scene.start) || 0, resumeAt - 0.35)
+      heldFrameRef.current = { held, resumeAt }
+    }
     wasVideoPlayingRef.current = true
     wasLecturePlayingRef.current = false
     const pending = {
@@ -1192,6 +1213,7 @@ const CoursePlayer = ({
     }
     checkPendingRef.current = pending
     setCheckPending(pending)
+    if (video) video.currentTime = heldFrameRef.current.held
     setInteractionPhase('LISTENING')
     const vm = voiceManagerRef.current
     if (vm) {
@@ -1201,22 +1223,43 @@ const CoursePlayer = ({
       try { vm.restartSpeechRecognition?.(true) } catch (_) {}
     }
     setVoiceStatusText(`🙋 ${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
+    return true
   }
 
-  const handleVideoTimeForChecks = (currentTime) => {
-    const scenes = videoScenesRef.current
-    if (!scenes.length || checkPendingRef.current) return
-    for (let i = 0; i < scenes.length; i++) {
-      const end = Number(scenes[i].end)
-      if (!Number.isFinite(end)) continue
-      const key = `${activeLanguageVideo?.id || ''}#${i}`
-      // Fire just before the scene ends; not when the student jumped far past it.
-      if (currentTime >= end - 0.35 && currentTime < end + 1.5 && !askedVideoChecksRef.current.has(key)) {
-        askedVideoChecksRef.current.add(key)
-        enterVideoCheckWait(i)
-        return
-      }
+  const partQuestionKey = (i) => `${activeLanguageVideo?.id || ''}#${i}`
+
+  // timeupdate only comes about four times a second, too coarse to stop between two words, so the
+  // last stretch of a part is timed exactly.
+  const watchForPartQuestion = (video) => {
+    clearTimeout(partQuestionTimerRef.current)
+    if (!video || video !== videoPlayerRef.current || video.paused || video.seeking || checkPendingRef.current) return
+    const due = nextPartQuestion(videoScenesRef.current, video.currentTime, (i) => askedVideoChecksRef.current.has(partQuestionKey(i)))
+    if (!due) return
+    if (due.wait > 0.02) {
+      partQuestionTimerRef.current = setTimeout(() => watchForPartQuestion(video), (due.wait / (video.playbackRate || 1)) * 1000)
+      return
     }
+    askedVideoChecksRef.current.add(partQuestionKey(due.index))
+    enterVideoCheckWait(due.index)
+  }
+
+  // Parts before the new position count as asked; later ones may ask again.
+  const handleVideoSeeking = (video) => {
+    if (checkPendingRef.current) return
+    const t = video.currentTime || 0;
+    (videoScenesRef.current || []).forEach((sc, i) => {
+      if (Number(sc.end) > t + 0.3) askedVideoChecksRef.current.delete(partQuestionKey(i))
+      else askedVideoChecksRef.current.add(partQuestionKey(i))
+    })
+  }
+
+  // Playing again after a question: jump from the held frame to the end of the part. If the
+  // student moved the video meanwhile, their position stays.
+  const leaveHeldFrame = (video) => {
+    const hold = heldFrameRef.current
+    heldFrameRef.current = null
+    if (!hold || Math.abs(video.currentTime - hold.held) > 0.25) return
+    video.currentTime = Math.min(hold.resumeAt, video.duration || hold.resumeAt)
   }
 
   const skipCheckQuestion = () => {
@@ -1226,6 +1269,8 @@ const CoursePlayer = ({
     setInteractionPhase('TEACHING')
     resumeLectureFromExactPosition()
   }
+  const skipCheckQuestionRef = useRef(null)
+  skipCheckQuestionRef.current = skipCheckQuestion
 
   // The student answered the check question: ARIA checks it against the beat, gives short
   // spoken feedback, then continues with the next beat.
@@ -1722,6 +1767,15 @@ const CoursePlayer = ({
     interruptLectureAndWake();
   };
 
+  // What the lesson video has just said, from its captions.
+  const recentVideoSpeech = () => {
+    const video = videoPlayerRef.current
+    const cues = video?.textTracks?.[0]?.cues
+    if (!cues) return ''
+    const t = video.currentTime
+    return Array.from(cues).filter((c) => c.endTime > t - 15 && c.startTime < t + 2).map((c) => c.text).join(' ')
+  }
+
   const isLectureEcho = (text) => {
     if (!text) return false
     if (voiceManagerRef.current?.isTranscriptSelfEcho?.(text)) return true
@@ -1763,6 +1817,8 @@ const CoursePlayer = ({
     if (checkPendingRef.current) {
       if (checkPendingRef.current.answer) return
       if (voiceManagerRef.current?.isTranscriptSelfEcho?.(rawSpeech)) return
+      // The end of the spoken question, heard from the loudspeaker, is not an answer.
+      if (soundsLike(rawSpeech, checkPendingRef.current.question)) return
       const spokenAnswer = (extractQuestionFromWakeWord(rawSpeech, aiWakeWord, aiTutorName) || rawSpeech).trim()
       if (spokenAnswer.length < 1) return
       if (/^(skip|next|continue|resume|carry on|go on)[.!]?$/i.test(spokenAnswer)) {
@@ -1779,6 +1835,9 @@ const CoursePlayer = ({
 
     // Never accept non-wake-word voice transcripts while the course lecture is actively playing
     if (playingRef.current && !containsWakeWord(rawSpeech, aiWakeWord, aiTutorName)) {
+      return
+    }
+    if (isLessonVideoPlaying() && !containsStrictWakeWord(rawSpeech, aiWakeWord, aiTutorName)) {
       return
     }
 
@@ -1842,6 +1901,7 @@ const CoursePlayer = ({
     } catch (e) { }
       setPlaying(false)
       wasLecturePlayingRef.current = false
+      wasVideoPlayingRef.current = false
       setVoiceStatusText('⏸️ Standing by.')
       isAnsweringRef.current = false
       voiceManagerRef.current?.returnToSleep()
@@ -2057,6 +2117,8 @@ const CoursePlayer = ({
       onWakeWordDetected: onWake,
       onAudioCaptured: async (audioBlob, context = {}) => {
         if (!isMountedRef.current) return
+        // Recorded while the lesson video was speaking (or had only just stopped)?
+        context.overVideo = isLessonVideoPlaying() || Date.now() - videoPausedAtRef.current < 4000
         if (isTranscribingRef.current) {
           // Never drop a potential wake/question capture while an earlier chunk is still transcribing
           manager._pendingAudioCapture = { audioBlob, context }
@@ -2093,13 +2155,18 @@ const CoursePlayer = ({
               return
             }
 
-            if (containsWakeWord(transcription, aiWakeWord, aiTutorName)) {
+            // The loose match takes "area" or "audio" for the tutor's name, and lessons say those words.
+            const calledTutor = ctx.overVideo
+              ? containsStrictWakeWord(transcription, aiWakeWord, aiTutorName)
+              : containsWakeWord(transcription, aiWakeWord, aiTutorName)
+            if (calledTutor) {
               manager._pendingAudioCapture = null
               onWake(transcription)
               return
             }
 
-            if (playingRef.current || isAriaSpeakingRef.current || isLectureEcho(transcription)) {
+            const videoEcho = ctx.overVideo && !checkPendingRef.current && soundsLike(transcription, recentVideoSpeech())
+            if (playingRef.current || isLessonVideoPlaying() || isAriaSpeakingRef.current || videoEcho || isLectureEcho(transcription)) {
               if (manager.state === TutorState.PROCESSING) {
                 manager.returnToSleep()
               }
@@ -2168,6 +2235,9 @@ const CoursePlayer = ({
           speakAriaAnswer(resumePhrase, () => {
             resumeLectureFromExactPosition()
           })
+        } else if (wasVideoPlayingRef.current) {
+          // Woken without a question: the video must not stay paused.
+          resumeLectureFromExactPosition()
         } else {
           setVoiceStatusText(`🎙️ Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
         }
@@ -2395,6 +2465,8 @@ const CoursePlayer = ({
     wasVideoPlayingRef.current = false;
     wasLecturePlayingRef.current = false;
     askedVideoChecksRef.current = new Set();
+    heldFrameRef.current = null;
+    clearTimeout(partQuestionTimerRef.current);
     const vm = voiceManagerRef.current;
     vm?.setLecturePlaying?.(false);
     if (vm && vm.state && vm.state !== TutorState.SLEEPING) vm.returnToSleep?.();
@@ -2403,6 +2475,34 @@ const CoursePlayer = ({
   const videoScenes = lessonVideoReady && Array.isArray(activeLanguageVideo?.scenes) ? activeLanguageVideo.scenes : [];
   const videoScenesRef = useRef([])
   videoScenesRef.current = videoScenes
+
+  // An unanswered question does not hold the video up. The countdown stops while the student is
+  // typing or speaking.
+  useEffect(() => {
+    if (checkPending?.source !== 'video' || checkPending.answer || chatInput.trim()) {
+      setCheckSecondsLeft(null)
+      return undefined
+    }
+    let left = CHECK_QUESTION_WAIT_SEC
+    let held = 0
+    setCheckSecondsLeft(left)
+    const timer = setInterval(() => {
+      const vm = voiceManagerRef.current
+      const busy = isTranscribingRef.current || isAnsweringRef.current || isAriaSpeakingRef.current
+        || vm?.isRecording || vm?.state === TutorState.PROCESSING
+      // Background noise can look like speech, so it only holds the countdown for a while.
+      if (busy && held < MAX_COUNTDOWN_HOLD_SEC) {
+        held += 1
+        return
+      }
+      left -= 1
+      if (left > 0) setCheckSecondsLeft(left)
+      else skipCheckQuestionRef.current?.()
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [checkPending, chatInput])
+
+  useEffect(() => () => clearTimeout(partQuestionTimerRef.current), [])
 
 
   // Intelligently determine which visual to display for the active spoken sentence/concept
@@ -3409,7 +3509,7 @@ const CoursePlayer = ({
                       videoPlayerRef.current.playbackRate = videoPlaybackRate;
                     }
                   }}
-                  onPlay={() => {
+                  onPlay={(e) => {
                     autoPlayNextVideoRef.current = false;
                     // One voice at a time: playing the video stops ARIA if it is still talking.
                     const vm = voiceManagerRef.current;
@@ -3424,17 +3524,16 @@ const CoursePlayer = ({
                       clearCheckPending();
                       wasVideoPlayingRef.current = false;
                     }
+                    leaveHeldFrame(e.currentTarget);
                     voiceManagerRef.current?.setLecturePlaying?.(true);
                   }}
-                  onSeeked={(e) => {
-                    const t = e.currentTarget.currentTime || 0;
-                    (videoScenesRef.current || []).forEach((sc, i) => {
-                      if (Number(sc.end) > t + 0.5) askedVideoChecksRef.current.delete(`${activeLanguageVideo?.id || ''}#${i}`);
-                    });
+                  onSeeking={(e) => handleVideoSeeking(e.currentTarget)}
+                  onPause={() => {
+                    videoPausedAtRef.current = Date.now();
+                    voiceManagerRef.current?.setLecturePlaying?.(false);
                   }}
-                  onPause={() => voiceManagerRef.current?.setLecturePlaying?.(false)}
                   onTimeUpdate={(e) => {
-                    handleVideoTimeForChecks(e.currentTarget.currentTime || 0);
+                    watchForPartQuestion(e.currentTarget);
                     const t = Math.floor(e.currentTarget.currentTime || 0);
                     setElapsedSeconds(t);
                     elapsedSecondsRef.current = t;
@@ -3444,6 +3543,13 @@ const CoursePlayer = ({
                   }}
                   onEnded={() => {
                     voiceManagerRef.current?.setLecturePlaying?.(false);
+                    // The last part's question comes before the lesson counts as finished.
+                    const last = videoScenesRef.current.length - 1;
+                    if (checkPendingRef.current) return;
+                    if (last >= 0 && !askedVideoChecksRef.current.has(partQuestionKey(last))) {
+                      askedVideoChecksRef.current.add(partQuestionKey(last));
+                      if (enterVideoCheckWait(last)) return;
+                    }
                     if (activeLesson?.id && !isLessonDone(activeLesson.id)) {
                       markLessonCompleted(activeLesson.id);
                     }
@@ -3475,7 +3581,7 @@ const CoursePlayer = ({
                   )}
                 </video>
                 {checkPending?.source === 'video' && (
-                  <VideoCheckOverlay checkState={checkPending} tutorName={aiTutorName} onSkip={skipCheckQuestion} />
+                  <VideoCheckOverlay checkState={checkPending} tutorName={aiTutorName} onSkip={skipCheckQuestion} secondsLeft={checkSecondsLeft} />
                 )}
               </>
             )}
@@ -3535,7 +3641,7 @@ const CoursePlayer = ({
                             onClick={() => {
                               const v = videoPlayerRef.current;
                               if (!v) return;
-                              v.currentTime = start + 0.05;
+                              v.currentTime = start;
                               v.play?.().catch(() => {});
                             }}
                             title={sc.title || `Part ${i + 1}`}
