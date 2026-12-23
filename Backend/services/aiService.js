@@ -12,6 +12,7 @@ import {
   cleanUnsupportedWords
 } from '../utils/contentQuality.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
+import { prepareSlides, prepareSections, planLessons, chunkUnits } from './lessonPlanner.js';
 import aiConfig, { openAiReady } from '../config/aiConfig.js';
 
 dotenv.config();
@@ -783,6 +784,74 @@ Deliver your instructional lecture for this slide.`;
     ];
   }
 
+  /**
+   * Course outline that follows the document's topics (services/lessonPlanner.js): consecutive
+   * slides or sections about one topic make a lesson, and nothing is left out. Works without the
+   * language model too (lessons cut by size). Returns null when the document has no usable text.
+   */
+  async planCourse({ title = '', fileName = 'Course', slides = [], pages = [], text = '' } = {}) {
+    const hasSlides = Array.isArray(slides) && slides.length > 0;
+    const units = hasSlides
+      ? prepareSlides(slides)
+      : prepareSections(this._extractOrderedTopicSections(pages, text, fileName));
+    const lessons = await planLessons({
+      units,
+      courseTitle: title || cleanFileStem(fileName),
+      unitName: hasSlides ? 'slide' : 'section',
+      ask: async (system, user) => this._parseJsonObject(
+        await this._callLLM(system, user, true, [], { timeoutMs: aiConfig.jsonTimeoutMs })
+      ),
+    });
+    if (!lessons.length) return null;
+    console.log(`[AIService] Planned ${lessons.length} topic lessons from ${units.length} ${hasSlides ? 'slides' : 'sections'} of "${fileName}".`);
+    return this._buildCourseFromLessons(fileName, lessons.map((l) => ({
+      title: l.title,
+      moduleTitle: l.moduleTitle || title || cleanFileStem(fileName),
+      sourceSlides: hasSlides ? l.numbers : [...new Set(l.units.flatMap((u) => u.pages))],
+      // A page holds several topics: the lesson keeps its own sections, not whole pages.
+      ...(hasSlides ? {} : { sourceSections: l.units.map(({ number, title: t, text: body, pages: p }) => ({ number, title: t, text: body, pages: p })) }),
+    })));
+  }
+
+  /** Search chunks cut inside each lesson's own material, so a chunk never mixes two lessons. */
+  _chunksFromLessons({ slides = [], curriculum = null } = {}) {
+    const lessons = Array.isArray(curriculum?.lessons) ? curriculum.lessons : [];
+    const slideUnits = new Map(prepareSlides(slides).map((u) => [u.number, u]));
+    const out = [];
+    for (const lesson of lessons) {
+      const isPages = Array.isArray(lesson.sourceSections) && lesson.sourceSections.length > 0;
+      const all = isPages ? lesson.sourceSections : (lesson.sourceSlides || []).map((n) => slideUnits.get(Number(n))).filter(Boolean);
+      const units = isPages ? all : all.filter((u) => u.teaches);
+      const topic = lesson.moduleTitle || lesson.chapterTitle || lesson.title;
+      const parts = chunkUnits(units.length ? units : all);
+      for (const part of parts) {
+        const numbers = isPages ? part.pages : part.numbers;
+        const own = part.title && part.title.toLowerCase() !== String(lesson.title).toLowerCase() ? `: ${part.title}` : '';
+        const concept = parts.length > 1 ? `${lesson.title}${own}` : lesson.title;
+        const flat = part.text.replace(/\s+/g, ' ').trim();
+        const label = `${isPages ? 'Page' : 'Slide'}s ${numbers.join(', ')}`;
+        out.push({
+          chunkIndex: out.length,
+          lessonId: String(lesson.id),
+          concept,
+          topic,
+          subtopic: part.title || null,
+          chunkType: 'concept',
+          sourcePage: numbers[0] || 1,
+          sourceSlides: numbers,
+          sourceSection: label,
+          prerequisites: null,
+          keyPoints: part.text.split('\n').map((l) => l.trim()).filter((l) => l.length > 5 && l.length <= 160).slice(0, 6),
+          relatedConcepts: [],
+          visuals: isPages ? [] : (slides || []).filter((s) => numbers.includes(Number(s.slideNumber))).flatMap((s) => s.images || []),
+          semanticSummary: flat.length > 220 ? `${flat.slice(0, 220).replace(/\s+\S*$/, '')}...` : flat,
+          chunkText: `### 📌 Concept: ${concept}\n**Topic:** ${topic}\n\n${part.text}\n\n*(Source: ${label})*`,
+        });
+      }
+    }
+    return out;
+  }
+
   async generateOutlineFromExtracted({ title = '', fileName = 'Course', slides = [], pages = [], text = '' } = {}) {
     const hasSlides = Array.isArray(slides) && slides.length > 0;
     const hasPages = Array.isArray(pages) && pages.length > 0;
@@ -1358,6 +1427,13 @@ Return ONLY JSON:
     const { fileType = 'document', slides = [], pages = [], curriculum = null } = docMetadata;
     const isPpt = fileType === 'pptx' || fileType === 'ppt' || slides.length > 0;
     const textLength = (fullText || '').length;
+
+    // Lessons were already planned by topic: chunks follow them.
+    const lessonChunks = this._chunksFromLessons(docMetadata);
+    if (lessonChunks.length > 0) {
+      console.log(`[AI Comprehension] Built ${lessonChunks.length} chunks from ${curriculum.lessons.length} lessons of "${fileName}".`);
+      return lessonChunks;
+    }
 
     console.log(`[AI Comprehension] Studying document "${fileName}" (${fileType.toUpperCase()}, ${textLength} chars, ${slides.length} slides, ${pages.length} pages)...`);
 
@@ -2196,7 +2272,13 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
 
     const flushCurrent = () => {
       const body = current.lines.join('\n').trim();
-      if (!current.title || body.length < 30) return;
+      if (!current.title || !body) return;
+      if (body.length < 30) {
+        // Too short to stand alone, but still the document's text: keep it with the section before.
+        const prev = sections[sections.length - 1];
+        if (prev) prev.text = `${prev.text}\n${body}`;
+        return;
+      }
       sections.push({
         title: current.title,
         moduleTitle: current.moduleTitle || current.title,

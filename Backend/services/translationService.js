@@ -263,7 +263,8 @@ ${block}`;
     await vectorChunkService.ensureColumnsExist(prisma);
     const allChunks = await prisma.$queryRawUnsafe(
       `SELECT id, "courseId", "chunkIndex", "chunkText", "topic", "subtopic", "concept",
-              "sourcePage", "sourceSlides", "sourceSection", "keyPoints", "semanticSummary"
+              "sourcePage", "sourceSlides", "sourceSection", "keyPoints", "semanticSummary",
+              "metadata"->>'lessonId' AS "lessonRef"
        FROM "CourseChunk"
        WHERE "courseId" = $1
        ORDER BY "chunkIndex" ASC`,
@@ -278,7 +279,11 @@ ${block}`;
 
     // 1. Exact slide/page overlap
     let matched = [];
-    if (lessonSlides.length > 0) {
+    // Chunks cut from this lesson (one page can hold parts of two lessons, so pages alone overlap).
+    if (matchingLesson?.id != null) {
+      matched = allChunks.filter(c => c.lessonRef && String(c.lessonRef) === String(matchingLesson.id));
+    }
+    if (matched.length === 0 && lessonSlides.length > 0) {
       matched = allChunks.filter(c => {
         const cSlides = Array.isArray(c.sourceSlides) ? c.sourceSlides.map(Number) : [];
         return cSlides.some(s => lessonSlides.includes(s)) || (c.sourcePage && lessonSlides.includes(Number(c.sourcePage)));

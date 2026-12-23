@@ -156,7 +156,10 @@ export class VectorChunkService {
 
     for (const c of chunks) {
       const rawText = (c.chunkText || c.text || '').trim();
-      const text = cleanUnsupportedWords(stripSlidePlaceholders(healBrokenBullets(rawText) || rawText));
+      // Chunks planned from lessons are already clean: only their markers are kept as they are.
+      const text = c.lessonId
+        ? rawText
+        : cleanUnsupportedWords(stripSlidePlaceholders(healBrokenBullets(rawText) || rawText));
       const concept = cleanUnsupportedWords((c.concept || c.title || '').trim());
 
       // Filter out trivial noise, broken headers, binary noise, or fragments under 35 chars
@@ -206,6 +209,7 @@ export class VectorChunkService {
       }
 
       validated.push({
+        lessonId: c.lessonId || null,
         chunkIndex: cleanIndex++,
         chunkText: text,
         topic: c.topic || 'Core Curriculum',
@@ -221,6 +225,7 @@ export class VectorChunkService {
         visuals: Array.isArray(c.visuals) ? c.visuals : [],
         metadata: {
           ...(c.metadata || {}),
+          ...(c.lessonId ? { lessonId: String(c.lessonId) } : {}),
           visuals: Array.isArray(c.visuals) ? c.visuals : [],
           slideCount: sourceSlides ? sourceSlides.length : 0
         },
@@ -306,7 +311,18 @@ export class VectorChunkService {
             
             // 1. Match this lesson to its own slides so image-PPT lessons stay unique
             let targetChunk = null;
-            if (lessonSlides.length > 0) {
+            // Chunks cut from this lesson: all of them together are the lesson's text.
+            const own = semanticChunks.filter(c => c.lessonId && String(c.lessonId) === String(lesson.id));
+            if (own.length > 0) {
+              targetChunk = {
+                ...own[0],
+                concept: lesson.title,
+                chunkText: own.map(c => c.chunkText).join('\n\n'),
+                keyPoints: own.flatMap(c => c.keyPoints || []).slice(0, 8),
+                sourceSlides: lesson.sourceSlides,
+              };
+            }
+            if (!targetChunk && lessonSlides.length > 0) {
               targetChunk = semanticChunks.find(c => {
                 const cSlides = Array.isArray(c.sourceSlides) ? c.sourceSlides : [];
                 return cSlides.some(s => lessonSlides.includes(s));

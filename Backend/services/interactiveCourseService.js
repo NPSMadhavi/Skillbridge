@@ -295,7 +295,7 @@ export class InteractiveCourseService {
           // A slide block's first line ("Slide N: title") is kept as is: cleaning would flatten it
           // into the text, and the prompt names the slides by it.
           const raw = String(b || '');
-          const head = sourceBlocks && /^Slide \d+(?::[^\n]*)?$/.test(raw.split('\n')[0].trim()) ? raw.split('\n')[0].trim() : '';
+          const head = sourceBlocks && /^(?:Slide|Section) \d+(?::[^\n]*)?$/.test(raw.split('\n')[0].trim()) ? raw.split('\n')[0].trim() : '';
           const body = head ? raw.slice(raw.indexOf('\n') + 1) : raw;
           const { cleanedText } = this.cleanAndHealContent(body);
           const text = (cleanedText || stripSlidePlaceholders(body)).trim();
@@ -329,7 +329,7 @@ export class InteractiveCourseService {
         .filter(b => b.spoken_narration.length >= 40)
         .slice(0, limit);
 
-      const slideHeads = (text) => (String(text).match(/^Slide \d+(?::[^\n]*)?$/gm) || []).map((h) => h.trim());
+      const slideHeads = (text) => (String(text).match(/^(?:Slide|Section) \d+(?::[^\n]*)?$/gm) || []).map((h) => h.trim());
       const started = Date.now();
       let lessonTitleOut = lessonTitle;
       const allBeats = [];
@@ -359,7 +359,7 @@ export class InteractiveCourseService {
           // The last sentence of every beat is its check question, so the next lesson is not mentioned:
           // a closing line after the question would be cut off by the question pause in the video.
           // Every slide is taught: a one-line slide is easy to skip, so they are named.
-          slideHeads(part).length > 1 ? `The source material is ${slideHeads(part).length} slides (${slideHeads(part).join('; ')}). Teach the main point of every one of them; short slides can share a beat with the slide next to them.` : '',
+          slideHeads(part).length > 1 ? `The source material has ${slideHeads(part).length} parts (${slideHeads(part).join('; ')}). Teach the main point of every one of them; short parts can share a beat with the part next to them.` : '',
           nextConcept ? `Do not preview the next lesson ("${nextConcept}"); you have not seen its content.` : '',
           langInfo.code !== 'en' ? `Write spoken_narration, slide_content and check_question in ${langInfo.name}. English acronyms that appear in the source stay in English; do not add acronyms that are not in the source.` : ''
         ].filter(Boolean).join('\n');

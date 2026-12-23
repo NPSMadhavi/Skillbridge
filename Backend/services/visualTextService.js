@@ -398,6 +398,12 @@ export async function enrichDocumentVisuals(doc) {
       if (!slide.paragraphs.includes(visualText)) slide.paragraphs.push(visualText);
       const marker = `[Content of the image on slide ${slide.slideNumber}]`;
       if (isGarbageTitle(slide.title) || isPlaceholderTitle(slide.title) || /^Slide \d+$/i.test(slide.title || '')) {
+        // Slide text is sometimes typed into the title box: keep it as text before renaming.
+        const typed = String(slide.title || '').trim();
+        if (typed.length > 90) {
+          slide.fullText = String(slide.fullText || '').replace(/^--- Slide \d+:[\s\S]*? ---/, `--- Slide ${slide.slideNumber}: Slide ${slide.slideNumber} ---`);
+          slide.fullText = `${slide.fullText}\n${typed}`.trim();
+        }
         slide.title = firstUsefulTitleLine(visualText) || `Slide ${slide.slideNumber}`;
       }
       const header = `--- Slide ${slide.slideNumber}: ${slide.title} ---`;

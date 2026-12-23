@@ -57,7 +57,11 @@ STAY TRUE TO THE SOURCE
   explain it in simpler words and add an everyday comparison, but never add new facts,
   numbers, rules or steps.
 - Every beat teaches something new from the source. No beat is only a summary or a preview.
-- Use the picture descriptions when they help: explain what the picture shows in words.
+- Use a picture description only for what it teaches (a good or bad example, a hazard, a step).
+  Never teach how a picture or page looks: no colours, backgrounds, logos, layouts or photo dates,
+  and never ask about them.
+- Never teach the cover, the agenda or the list of topics, and never make them a beat. Company
+  names and course titles are not lesson content.
 
 EXAMPLE OF THE STYLE (a different topic; it shows the tone and shape only, never copy its content)
 "Ever had a tool fall from above you? That's exactly why we wear hard hats on site.

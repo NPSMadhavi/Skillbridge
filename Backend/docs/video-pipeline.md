@@ -31,6 +31,19 @@ and roll it back. Code lives in two repos: **SkillBridge** (this repo) and **llm
    `VIDEO_REQUIRE_APPROVAL=true`. Learners see a video only when it is approved and published.
    Admins use **Admin → Courses → (course) → Manage videos**.
 
+### Lessons and chunks
+
+`services/lessonPlanner.js` cuts a document by topic. The language model only picks the slide (or section) where each
+lesson starts and its title, so nothing is dropped or reordered; without the model, lessons are cut by size.
+Cover, agenda and thank-you slides belong to a lesson but are not taught. Search chunks are cut inside one lesson.
+Limits: `LESSON_*` and `CHUNK_MAX_CHARS` in `.env.example`. Courses made earlier keep their lessons until the document is uploaded again.
+
+### Teacher on screen
+
+The engine draws a teacher beside the pictures (mouth follows the voice, points at each new picture); no GPU model is
+needed. `VIDEO_TEACHER=false` in the video-generation service turns it off. The MuseTalk avatar replaces it when used.
+
+
 ## Settings (Backend `.env`; defaults in `config/aiConfig.js`)
 
 | Setting | Default | Meaning |

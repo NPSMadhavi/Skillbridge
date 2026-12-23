@@ -8,6 +8,7 @@ import AdmZip from 'adm-zip';
 import prisma, { defaultPrisma } from '../config/prisma.js';
 import masterPrisma from '../config/masterPrisma.js';
 import aiService from '../services/aiService.js';
+import { prepareSlides, unitBlocks } from '../services/lessonPlanner.js';
 import vectorChunkService from '../services/vectorChunkService.js';
 import translationService from '../services/translationService.js';
 import interactiveCourseService from '../services/interactiveCourseService.js';
@@ -209,7 +210,7 @@ async function processCourseDocumentInBackground({
 
     let baseCurriculum = result.curriculum && typeof result.curriculum === 'object' ? { ...result.curriculum } : {};
     if (!Array.isArray(baseCurriculum.lessons) || baseCurriculum.lessons.length === 0) {
-      const qwenOutline = await aiService.generateOutlineFromExtracted({
+      const qwenOutline = await aiService.planCourse({
         title,
         fileName: fileObj.originalname,
         slides: normalizedSlides,
@@ -388,11 +389,17 @@ async function processCourseDocumentInBackground({
       const docResult = await extractDocumentContent(fallbackFileObj);
       const { text: textContent, pages = [], slides = [], fileType: docFileType } = docResult;
 
-      let fallbackCurriculum;
-      if (slides.length > 0) {
-        fallbackCurriculum = aiService._groupSlidesIntoLessons(slides, fileObj.originalname);
-      } else {
-        fallbackCurriculum = aiService._getMockCourse(fileObj.originalname, textContent, docResult);
+      // Lessons follow the document's topics; the older fixed-size grouping is the last resort.
+      let fallbackCurriculum = await aiService.planCourse({
+        title, fileName: fileObj.originalname, slides, pages, text: textContent,
+      }).catch((err) => {
+        console.warn(`[Doc Pipeline] Topic planning failed for course ${courseId}:`, err.message);
+        return null;
+      });
+      if (!fallbackCurriculum) {
+        fallbackCurriculum = slides.length > 0
+          ? aiService._groupSlidesIntoLessons(slides, fileObj.originalname)
+          : aiService._getMockCourse(fileObj.originalname, textContent, docResult);
       }
 
       const fileStemFb = fileObj.originalname.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ').trim().toLowerCase();
@@ -520,21 +527,37 @@ async function ensureLessonBeats(targetPrisma, courseId, lesson) {
   const lang = aiConfig.lecture.baseLanguage;
   const stored = lesson?.lectureBeats?.[lang];
   if (lesson?.lectureStyles?.[lang] === aiConfig.lecture.style && Array.isArray(stored) && stored.length) return stored;
-  let statusCode = 200;
-  let body = null;
-  const res = {
-    setHeader() {},
-    status(code) { statusCode = code; return res; },
-    json(payload) { body = payload; return res; },
-  };
-  await explainLessonHandler({
-    params: { id: String(courseId), lessonId: String(lesson.id) },
-    body: { lessonTitle: lesson.title, language: lang },
-    prisma: targetPrisma,
-    user: null,
-  }, res);
-  if (statusCode >= 400) throw new Error(body?.error || `Lecture generation failed (${statusCode})`);
-  return Array.isArray(body?.beats) && body.beats.length ? body.beats : null;
+  // One unusable model answer must not cost the lesson its video: ask again a few times.
+  const attempts = Math.min(3, aiConfig.video.retryAttempts);
+  for (let attempt = 1; ; attempt += 1) {
+    let statusCode = 200;
+    let body = null;
+    const res = {
+      setHeader() {},
+      status(code) { statusCode = code; return res; },
+      json(payload) { body = payload; return res; },
+    };
+    await explainLessonHandler({
+      params: { id: String(courseId), lessonId: String(lesson.id) },
+      body: { lessonTitle: lesson.title, language: lang },
+      prisma: targetPrisma,
+      user: null,
+    }, res);
+    if (statusCode < 400 && Array.isArray(body?.beats) && body.beats.length) return body.beats;
+    const reason = statusCode >= 400 ? (body?.error || `status ${statusCode}`) : 'no usable lecture parts';
+    if (attempt >= attempts) throw new Error(`Lecture generation failed: ${reason}`);
+    console.warn(`[VideoGen] Lecture for lesson ${lesson.id} of ${courseId} (attempt ${attempt}/${attempts}): ${reason}; trying again.`);
+  }
+}
+
+/** Ids of the lessons (all, or only lessonIds) without a video in every one of the languages. */
+export function missingLessonVideos(curriculum, languages, lessonIds = null) {
+  const outputs = Array.isArray(curriculum?.videoGeneration?.outputs) ? curriculum.videoGeneration.outputs : [];
+  const have = new Set(outputs.map((o) => `${o.lessonId}|${String(o.languageCode || o.language).toLowerCase()}`));
+  const only = Array.isArray(lessonIds) && lessonIds.length ? new Set(lessonIds.map(String)) : null;
+  return (curriculum?.lessons || [])
+    .map((l) => String(l.id))
+    .filter((id) => (!only || only.has(id)) && languages.some((lang) => !have.has(`${id}|${String(lang).toLowerCase()}`)));
 }
 
 /**
@@ -551,10 +574,8 @@ export async function generateLessonVideosForCourse({ targetPrisma, courseId, la
     : allLessons;
   if (resume) {
     // Continue an interrupted run: skip lessons that already have a video in every language.
-    const outputs = Array.isArray(curr.videoGeneration?.outputs) ? curr.videoGeneration.outputs : [];
-    const hasVideo = (lessonId, lang) => outputs.some((o) =>
-      String(o.lessonId) === String(lessonId) && String(o.languageCode || o.language).toLowerCase() === lang);
-    wanted = wanted.filter((l) => !languages.every((lang) => hasVideo(l.id, String(lang).toLowerCase())));
+    const missing = new Set(missingLessonVideos(curr, languages, lessonIds));
+    wanted = wanted.filter((l) => missing.has(String(l.id)));
     if (!wanted.length && allLessons.length) {
       await videoGenerationService.updateCourseVideoState(targetPrisma, courseId, { status: 'COMPLETED', progress: 100, currentLessonId: null, currentLessonTitle: null });
       return null;
@@ -825,8 +846,8 @@ router.post('/:id/videos/generate', authenticateToken, requireRole(['ADMIN']), a
     const languages = requested.length ? requested : aiConfig.video.languages;
     const lessonIds = Array.isArray(req.body?.lessonIds) ? req.body.lessonIds : null;
     const prevCurr = typeof course.curriculum === 'string' ? JSON.parse(course.curriculum) : (course.curriculum || {});
-    // After a finished run, Generate means "regenerate everything"; otherwise continue where it stopped.
-    const resume = String(prevCurr.videoGeneration?.status || '').toUpperCase() !== 'COMPLETED';
+    // Videos still missing: make only those. All there: Generate means "make everything again".
+    const resume = missingLessonVideos(prevCurr, languages, lessonIds).length > 0;
     // One video per lesson: slides + ARIA's voice + subtitles (no avatar engine on the server).
     const layout = aiConfig.video.layout;
 
@@ -2431,38 +2452,27 @@ const isAdminRequest = (req) => ADMIN_ROLES.includes(String(req.user?.role || ''
 
 const slideNumberOf = (s) => Number(s?.slideNumber ?? s?.sourceSlide);
 
-// The image reader's section labels, turned into plain words a teacher would understand.
-const plainSlideLabels = (text) => String(text || '')
-  .replace(/^\s*\[Content of the image[^\]\n]*\]:?\s*$/gim, 'Picture on this slide:')
-  .replace(/^\s*\d+\.\s*Transcription:\s*$/gim, '')
-  .replace(/^\s*\d+\.\s*Description(?: of the [^:\n]*)?:\s*$/gim, 'What the picture shows:')
-  .replace(/^\s*\d+\.\s*(?:What a learner should understand[^:\n]*|Understanding):\s*$/gim, 'Key point:');
-
 /**
  * The lesson's own slides as lecture source, in lesson order: one block per slide
- * ("Slide N: title" + its text, including the text read from its pictures). Nothing is cut.
+ * ("Slide N: title" + its text, including what its pictures teach, without banners and talk about
+ * how a picture looks: services/lessonPlanner.js).
  * Returns { text, blocks, slides }.
  */
 export function buildLessonSlideSource(lesson, slides = []) {
-  const nums = (Array.isArray(lesson?.sourceSlides) ? lesson.sourceSlides : []).map(Number).filter(Number.isFinite);
-  const picked = nums.map((n) => slides.find((s) => slideNumberOf(s) === n)).filter(Boolean);
-  const blocks = [];
-  const used = [];
-  for (const s of picked) {
-    const n = slideNumberOf(s);
-    let body = String(s.fullText || '').replace(/^-{2,}\s*Slide\s*\d+[^\n]*-{2,}\s*$/gim, '');
-    if (!body.trim()) {
-      body = [...(s.headings || []), ...(s.paragraphs || []), ...(s.bulletPoints || []), ...(s.tables || [])].join('\n');
-    }
-    if (s.speakerNotes && !body.includes(String(s.speakerNotes).trim())) body += `\nSpeaker notes: ${s.speakerNotes}`;
-    body = plainSlideLabels(stripSlidePlaceholders(body)).replace(/\r/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    if (!body) continue;
-    const title = stripSlidePlaceholders(String(s.title || '')).trim();
-    const head = title && !/^slide\s*\d+$/i.test(title) ? `Slide ${n}: ${title}` : `Slide ${n}`;
-    blocks.push(`${head}\n${body}`);
-    used.push(n);
+  // Page documents: the lesson carries its own sections.
+  if (Array.isArray(lesson?.sourceSections) && lesson.sourceSections.length) {
+    const blocks = unitBlocks(lesson.sourceSections, 'Section');
+    return { text: blocks.join('\n\n'), blocks, slides: lesson.sourceSections.map((s) => s.number) };
   }
-  return { text: blocks.join('\n\n'), blocks, slides: used };
+  const nums = (Array.isArray(lesson?.sourceSlides) ? lesson.sourceSlides : []).map(Number).filter(Number.isFinite);
+  const units = new Map(prepareSlides(slides).map((u) => [u.number, u]));
+  const picked = nums.map((n) => units.get(n)).filter((u) => u && (u.text || u.title));
+  // Cover, agenda and thank-you slides belong to the lesson but are not taught, unless the lesson
+  // has nothing else.
+  const teaching = picked.filter((u) => u.teaches);
+  const used = teaching.length ? teaching : picked.filter((u) => u.text);
+  const blocks = unitBlocks(used);
+  return { text: blocks.join('\n\n'), blocks, slides: used.map((u) => u.number) };
 }
 
 function synthesizeLessonFromDbChunks(lessonTitle, chunks, courseTitle = '', matchingLesson = null) {
@@ -2955,7 +2965,9 @@ async function explainLessonHandler(req, res) {
         }
       }
     }
-    const slideContext = {
+    // The lesson-slides source already holds the slides' text, tables, notes and what the pictures
+    // teach; adding the raw picture descriptions again would bring back logos and backgrounds.
+    const slideContext = sourceOrigin === 'lesson-slides' ? null : {
       headings: [...new Set(matchedSlides.flatMap(s => s.headings || []).filter(Boolean))],
       tables: [...new Set(matchedSlides.flatMap(s => s.tables || []).filter(Boolean))],
       speakerNotes: matchedSlides.map(s => s.speakerNotes).filter(Boolean).join('\n'),
@@ -2965,8 +2977,11 @@ async function explainLessonHandler(req, res) {
 
     let lectureTimer;
     try {
+      // Long lessons are written in several model calls, each of which may be asked again once.
+      const lectureParts = Math.max(1, Math.ceil(sourceScript.length / aiConfig.lecture.sourceChars));
+      const lectureLimitMs = aiConfig.jsonTimeoutMs * Math.min(aiConfig.lecture.maxBeats, lectureParts) * 2;
       const timeoutPromise = new Promise((_, reject) => {
-        lectureTimer = setTimeout(() => reject(new Error(`Teacher lecture generation timeout (${aiConfig.jsonTimeoutMs}ms)`)), aiConfig.jsonTimeoutMs);
+        lectureTimer = setTimeout(() => reject(new Error(`Teacher lecture generation timeout (${lectureLimitMs}ms)`)), lectureLimitMs);
       });
       const lecture = await Promise.race([
         interactiveCourseService.generateTeacherLectureBeats(effectiveLessonTitle, course.title, sourceScript, {

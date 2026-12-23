@@ -38,25 +38,28 @@ const slides = [
   { slideNumber: 2, title: 'Unstable loads', fullText: 'Do not engage with unstable loads near the crane.' },
   { slideNumber: 3, title: 'Empty', fullText: '--- Slide 3: Empty ---' },
   { slideNumber: 4, title: 'Orphan', fullText: 'Wear gloves when handling scrap.' },
+  { slideNumber: 5, title: 'Speed limits', fullText: '--- Slide 5: Speed limits ---\n[Content of the image on slide 5]:\n1. Transcription:\n- Maximum twenty kilometres per hour\n2. Description:\n- The sign has a blue background.' },
 ];
 
 test('buildLessonSlideSource uses the lesson slides in order with plain labels', () => {
-  const src = buildLessonSlideSource({ sourceSlides: [2, 1, 3] }, slides);
-  assert.deepEqual(src.slides, [2, 1]); // slide 3 has no text
+  const src = buildLessonSlideSource({ sourceSlides: [2, 5, 1, 3] }, slides);
+  assert.deepEqual(src.slides, [2, 5]); // slide 1 is the cover, slide 3 has no text
   assert.ok(src.blocks[0].startsWith('Slide 2: Unstable loads\n'));
-  assert.ok(src.blocks[1].startsWith('Slide 1\n'));
-  assert.ok(src.text.includes('Picture on this slide:'));
+  assert.ok(src.blocks[1].startsWith('Slide 5: Speed limits\n'));
+  assert.ok(src.text.includes('twenty kilometres'));
+  assert.ok(!src.text.includes('blue background'));
   assert.ok(!src.text.includes('Transcription:'));
   assert.ok(!src.text.includes('--- Slide'));
 });
 
 test('lectureCoverage measures each slide and lists slides in no lesson', () => {
   const beats = [{ spoken_narration: 'Never engage with unstable loads near the crane.', slide_content: { bullets: [] } }];
-  const report = lectureCoverage({ slides, lessons: [{ id: 'L1', title: 'One', sourceSlides: [1, 2, 3], lectureBeats: { en: beats } }] }, 'en');
+  const report = lectureCoverage({ slides, lessons: [{ id: 'L1', title: 'One', sourceSlides: [1, 2, 3, 5], lectureBeats: { en: beats } }] }, 'en');
   const l = report.lessons[0];
   assert.equal(l.beats, 1);
   assert.equal(l.coverage.find((c) => c.slide === 2).percent, 100);
-  assert.ok(l.lowSlides.includes(1)); // "road safety" never said
+  assert.ok(l.lowSlides.includes(5)); // the speed limit is never said
+  assert.ok(!l.lowSlides.includes(1)); // the cover is not expected to be taught
   assert.deepEqual(report.unassignedSlides, [{ slide: 4, hasText: true }]);
 });
 

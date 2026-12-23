@@ -90,6 +90,22 @@ function buildConfig() {
       baseLanguage: str('LECTURE_BASE_LANGUAGE', 'en').toLowerCase(),
     },
 
+    // How an uploaded document is cut into lessons and search chunks (services/lessonPlanner.js).
+    lessons: {
+      // Most slides (or document sections) one lesson may hold; longer topics become two lessons.
+      maxUnits: Math.max(2, int('LESSON_MAX_UNITS', 7)),
+      // A lesson with less text than this is joined to its neighbour: too little for a class.
+      minChars: Math.max(0, int('LESSON_MIN_CHARS', 250)),
+      // Lesson size aimed for when no language model is available to find the topics.
+      targetChars: Math.max(300, int('LESSON_TARGET_CHARS', 2500)),
+      // Page documents: a section longer than this is cut into several units.
+      unitChars: Math.max(300, int('LESSON_UNIT_CHARS', 1500)),
+      // Document text shown to the model when it plans the lessons.
+      outlineChars: Math.max(2000, int('LESSON_OUTLINE_CHARS', 16000)),
+      // Largest search chunk (the embedding model reads only the start of longer texts).
+      chunkChars: Math.max(300, int('CHUNK_MAX_CHARS', 1400)),
+    },
+
     // Course videos (rendered by the gateway's video-generation engines)
     video: {
       autoGenerate: bool('AUTO_GENERATE_COURSE_VIDEO', true),

@@ -427,6 +427,17 @@ async function waitForJob(jobId, { onProgress, isCancelled } = {}) {
 }
 
 /**
+ * Status of the whole run while one lesson's engine job reports `engineStatus`. A finished or
+ * failed job ends that lesson only: writing its status on the run would mark the course finished
+ * after the first lesson and stop the rest.
+ */
+export function runStatusFromEngine(engineStatus) {
+  const st = String(engineStatus || '').split(':')[0].toLowerCase();
+  if (!st || JOB_DONE.has(st) || JOB_FAILED.has(st)) return 'PROCESSING';
+  return st.toUpperCase();
+}
+
+/**
  * Generate one video per lesson (sequentially: the server renders one job at a time).
  * lessons: [{ id, title, number, getBeats: async () => beats[] | null }]
  * Each finished lesson is published right away, so students see videos as they become ready.
@@ -583,7 +594,7 @@ export async function generateAndSyncLessonVideos({
         const latest = await waitForJob(jobId, {
           isCancelled,
           onProgress: async (st, prog) => {
-            const status = st.split(':')[0].toUpperCase() || 'PROCESSING';
+            const status = runStatusFromEngine(st);
             const progress = Math.round(((done + (prog || 0) / 100) / total) * 100);
             await updateCourseVideoState(targetPrisma, courseId, {
               status,
@@ -718,6 +729,20 @@ export async function generateAndSyncLessonVideos({
     if (!runFinished) {
       await track('stop', () => videoJobStore.finishRun(targetPrisma, dbJob.id, 'CANCELLED',
         lostOwnership ? 'Stopped: cancelled or taken over by another run' : 'Stopped'));
+      // The course must not keep showing a running state with nothing behind it. A newer run (here
+      // or on another backend) writes its own state, so leave that alone.
+      const newerHere = RUN_TOKENS.has(key) && RUN_TOKENS.get(key) !== runToken;
+      const elsewhere = newerHere || await videoJobStore.liveRunElsewhere(targetPrisma, key).catch(() => null);
+      if (!elsewhere) {
+        const row = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { curriculum: true } }).catch(() => null);
+        const c = typeof row?.curriculum === 'string' ? JSON.parse(row.curriculum) : (row?.curriculum || {});
+        const shown = String(c.videoGeneration?.status || '').toUpperCase();
+        if (shown && !VIDEO_TERMINAL_STATUSES.includes(shown)) {
+          await updateCourseVideoState(targetPrisma, courseId, {
+            status: 'CANCELLED', currentJobId: null, currentLessonId: null, currentLessonTitle: null,
+          }).catch((err) => console.warn('[VideoGen] Stopped state not saved:', err.message));
+        }
+      }
     }
     return result;
   }, async (err) => {
