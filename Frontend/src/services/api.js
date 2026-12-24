@@ -1001,23 +1001,6 @@ export const api = {
     return res.json();
   },
 
-  // Live class: ARIA judges the student's answer to a beat's check question.
-  checkLessonAnswer: async (courseId, lessonId, payload, signal) => {
-    const res = await fetch(`${API_BASE_URL}/courses/${courseId}/lessons/${lessonId}/check-answer`, {
-      signal,
-      method: 'POST',
-      headers: getHeaders(false),
-      body: JSON.stringify(payload || {}),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      const errorObj = new Error(err.error || 'Could not check the answer.');
-      errorObj.status = res.status;
-      throw errorObj;
-    }
-    return res.json();
-  },
-
   explainCoursePage: async (courseId, pageNum, language) => {
     const res = await fetch(`${API_BASE_URL}/courses/${courseId}/page/${pageNum}/explain`, {
       method: 'POST',

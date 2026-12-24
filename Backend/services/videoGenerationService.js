@@ -371,9 +371,8 @@ export function beatsToScenes(beats = []) {
         lessonTitle: String(b.topic_heading || `Part ${i + 1}`).trim(),
         headline: String(slide.headline || b.topic_heading || '').trim(),
         bullets: (Array.isArray(slide.bullets) ? slide.bullets : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 4),
-        tip: String(slide.callout_tip || '').trim(),
         narration,
-        // Asked again on screen when the part ends; beatIndex ties the part back to its beat even
+        // Shown to admins with the part; beatIndex ties the part back to its beat even
         // when a beat without narration was skipped.
         checkQuestion: question,
         beatIndex,
