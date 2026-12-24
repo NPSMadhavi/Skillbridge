@@ -6,15 +6,7 @@ import { api } from '../../services/api'
 import CountrySelect from '../../components/CountrySelect'
 import { applyCountryDialCode, getCountryDialCode, getCountry } from '../../data/countries'
 import FaceEnrollmentModal from '../../components/face/FaceEnrollmentModal'
-
-const LANGUAGES = [
-  { value: 'en', label: 'English' },
-  { value: 'zh', label: 'Chinese (中文)' },
-  { value: 'ms', label: 'Malay (Bahasa Melayu)' },
-  { value: 'ta', label: 'Tamil (தமிழ்)' },
-  { value: 'bn', label: 'Bangla (বাংলা)' },
-  { value: 'te', label: 'Telugu (తెలుగు)' },
-]
+import { LANGUAGE_OPTIONS } from '../../utils/language'
 
 const ExclamationCircleIcon = () => (
   <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -50,7 +42,7 @@ const getFieldClass = (hasError) =>
   `w-full rounded-xl border bg-ink/50 px-3.5 py-2 text-[0.875rem] text-fg outline-none transition placeholder:text-muted/60 focus:bg-panel ${
     hasError
       ? 'border-rose-400 focus:border-rose-500 focus:shadow-[0_0_0_3px_rgba(244,63,94,0.18)]'
-      : 'border-line hover:border-sky/40 focus:border-sky focus:shadow-[0_0_0_3px_rgba(2,132,199,0.14)]'
+      : 'border-line hover:border-sky/40 focus:border-sky focus:shadow-[0_0_0_3px_rgba(26,98,255,0.14)]'
   }`
 
 const emptyForm = {
@@ -248,7 +240,7 @@ const RegisterUser = () => {
     setExistingFaceUser(null)
     updateField('faceIdData', primaryFace)
     setErrors((prev) => ({ ...prev, faceIdData: undefined }))
-    toast.success('Face biometric vector captured successfully!')
+    toast.success('Face saved.')
   }
 
   const handleSubmit = async (e) => {
@@ -348,7 +340,7 @@ const RegisterUser = () => {
         <form className="grid gap-3.5 sm:grid-cols-2" onSubmit={handleSubmit} noValidate autoComplete="off">
           {/* Row 1: Full Name & FIN Number */}
           <div className="flex flex-col gap-1">
-            <label htmlFor="fullName" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+            <label htmlFor="fullName" className="text-xs font-semibold text-muted">
               Full name <span className="text-rose-500">*</span>
             </label>
             <input
@@ -365,7 +357,7 @@ const RegisterUser = () => {
               className={getFieldClass(!!errors.fullName)}
             />
             {errors.fullName && (
-              <p id="fullName-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="fullName-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.fullName}</span>
               </p>
@@ -374,11 +366,11 @@ const RegisterUser = () => {
 
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
-              <label htmlFor="finNumber" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+              <label htmlFor="finNumber" className="text-xs font-semibold text-muted">
                 FIN number <span className="text-rose-500">*</span>
               </label>
               <span
-                className={`font-mono text-[11px] ${
+                className={`font-mono text-xs ${
                   form.finNumber.length === 9
                     ? 'text-ok font-semibold'
                     : form.finNumber.length > 0
@@ -403,15 +395,15 @@ const RegisterUser = () => {
               placeholder="e.g. S1234567A"
               aria-invalid={!!errors.finNumber}
               aria-describedby={errors.finNumber ? 'finNumber-error' : undefined}
-              className={`${getFieldClass(!!errors.finNumber)} font-mono tracking-wider`}
+              className={`${getFieldClass(!!errors.finNumber)} font-mono`}
             />
             {errors.finNumber ? (
-              <p id="finNumber-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="finNumber-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.finNumber}</span>
               </p>
             ) : (
-              <p className="text-[11px] text-muted pl-0.5">
+              <p className="text-xs text-muted pl-0.5">
                 Fixed 9-character format (e.g. S1234567A, F1234567M)
               </p>
             )}
@@ -419,7 +411,7 @@ const RegisterUser = () => {
 
           {/* Row 2: Email & Password */}
           <div className="flex flex-col gap-1">
-            <label htmlFor="email" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+            <label htmlFor="email" className="text-xs font-semibold text-muted">
               Email <span className="text-rose-500">*</span>
             </label>
             <input
@@ -437,7 +429,7 @@ const RegisterUser = () => {
               className={getFieldClass(!!errors.email)}
             />
             {errors.email && (
-              <p id="email-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="email-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.email}</span>
               </p>
@@ -445,7 +437,7 @@ const RegisterUser = () => {
           </div>
 
           <div className="flex flex-col gap-1">
-            <label htmlFor="password" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+            <label htmlFor="password" className="text-xs font-semibold text-muted">
               Password <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
@@ -473,7 +465,7 @@ const RegisterUser = () => {
               </button>
             </div>
             {errors.password && (
-              <p id="password-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="password-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.password}</span>
               </p>
@@ -482,7 +474,7 @@ const RegisterUser = () => {
 
           {/* Row 3: Country & Mobile Number */}
           <div className="flex flex-col gap-1">
-            <label htmlFor="country" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+            <label htmlFor="country" className="text-xs font-semibold text-muted">
               Country <span className="text-rose-500">*</span>
             </label>
             <CountrySelect
@@ -495,7 +487,7 @@ const RegisterUser = () => {
               placeholder="Search or select country..."
             />
             {errors.country && (
-              <p id="country-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="country-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.country}</span>
               </p>
@@ -504,11 +496,11 @@ const RegisterUser = () => {
 
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
-              <label htmlFor="phone" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+              <label htmlFor="phone" className="text-xs font-semibold text-muted">
                 Mobile number <span className="text-rose-500">*</span>
               </label>
               {selectedCountryInfo && (
-                <span className="text-[11px] font-mono text-sky flex items-center gap-1">
+                <span className="text-xs font-mono text-sky flex items-center gap-1">
                   <span>{selectedCountryInfo.flag}</span>
                   <span className="font-semibold">{selectedCountryInfo.dialCode}</span>
                 </span>
@@ -534,12 +526,12 @@ const RegisterUser = () => {
               />
             </div>
             {errors.phone ? (
-              <p id="phone-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="phone-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.phone}</span>
               </p>
             ) : (
-              <p className="text-[11px] text-muted pl-0.5">
+              <p className="text-xs text-muted pl-0.5">
                 {selectedCountryInfo
                   ? `Dial code (${selectedCountryInfo.dialCode}) applied for ${selectedCountryInfo.name}.`
                   : 'Select country above to auto-add dial code (e.g. +65, +91).'}
@@ -549,7 +541,7 @@ const RegisterUser = () => {
 
           {/* Row 4: Prefer Language */}
           <div className="flex flex-col gap-1 sm:col-span-2">
-            <label htmlFor="preferLanguage" className="text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+            <label htmlFor="preferLanguage" className="text-xs font-semibold text-muted">
               Prefer language <span className="text-rose-500">*</span>
             </label>
             <select
@@ -561,14 +553,14 @@ const RegisterUser = () => {
               aria-describedby={errors.preferLanguage ? 'preferLanguage-error' : undefined}
               className={getFieldClass(!!errors.preferLanguage)}
             >
-              {LANGUAGES.map((lang) => (
+              {LANGUAGE_OPTIONS.map((lang) => (
                 <option key={lang.value} value={lang.value}>
-                  {lang.label}
+                  {lang.name}
                 </option>
               ))}
             </select>
             {errors.preferLanguage && (
-              <p id="preferLanguage-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p id="preferLanguage-error" role="alert" className="flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.preferLanguage}</span>
               </p>
@@ -577,15 +569,15 @@ const RegisterUser = () => {
 
           {/* Face ID Section */}
           <div className="sm:col-span-2">
-            <p className="mb-1 text-[0.7rem] font-semibold tracking-[0.06em] text-muted uppercase">
+            <p className="mb-1 text-xs font-semibold text-muted">
               Face ID data <span className="text-rose-500">*</span>
             </p>
 
             {form.faceIdData ? (
               existingFaceUser ? (
-                <div className="flex flex-col gap-2 rounded-xl border-2 border-rose-500/50 bg-rose-500/10 p-3 animate-fade-in shadow-sm">
+                <div className="flex flex-col gap-2 rounded-xl border-2 border-rose-500/50 bg-rose-500/10 p-3 shadow-sm">
                   <div className="flex items-center gap-2 text-rose-500 font-semibold text-xs">
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-white font-bold text-[10px]">
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-white font-bold text-xs">
                       !
                     </span>
                     <span>Face already registered in system</span>
@@ -599,7 +591,7 @@ const RegisterUser = () => {
                           alt="Existing User Face"
                           className="h-16 w-16 rounded-lg object-cover border border-rose-500/30 shadow-sm"
                         />
-                        <span className="absolute -bottom-1 -right-1 bg-rose-500 text-[9px] text-white font-bold px-1 rounded shadow">
+                        <span className="absolute -bottom-1 -right-1 bg-rose-500 text-xs text-white font-bold px-1 rounded shadow">
                           MATCH
                         </span>
                       </div>
@@ -608,16 +600,16 @@ const RegisterUser = () => {
                       <p className="text-xs font-semibold text-fg">
                         {existingFaceUser.fullName || 'Registered User'}
                       </p>
-                      <p className="text-[11px] text-muted truncate">
+                      <p className="text-xs text-muted truncate">
                         Email: <span className="font-medium text-fg">{existingFaceUser.email || 'N/A'}</span>
                       </p>
-                      <p className="text-[11px] text-muted truncate">
+                      <p className="text-xs text-muted truncate">
                         FIN: <span className="font-mono font-medium text-fg">{existingFaceUser.finNumber || 'N/A'}</span>
                       </p>
                     </div>
                   </div>
 
-                  <p className="text-[11px] text-rose-400">
+                  <p className="text-xs text-rose-400">
                     A user cannot be registered with a face that is already enrolled in the system. Please scan the correct person or remove the capture.
                   </p>
 
@@ -631,7 +623,7 @@ const RegisterUser = () => {
                       }}
                       className="cursor-pointer rounded-lg bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-400 hover:bg-rose-500/30 transition"
                     >
-                      Scan Again
+                      Scan again
                     </button>
                     <button
                       type="button"
@@ -657,12 +649,12 @@ const RegisterUser = () => {
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <p className="text-xs font-semibold text-ok truncate">Face ID Enrolled</p>
-                        <span className="rounded bg-ok/15 px-1.5 py-0.2 text-[10px] font-bold text-ok">
+                        <p className="text-xs font-semibold text-ok truncate">Face ID enrolled</p>
+                        <span className="rounded bg-ok/15 px-1.5 py-0.2 text-xs font-bold text-ok">
                           ✓ Ready
                         </span>
                       </div>
-                      <p className="text-[11px] text-muted truncate">
+                      <p className="text-xs text-muted truncate">
                         Biometric face capture saved successfully.
                       </p>
                     </div>
@@ -728,20 +720,20 @@ const RegisterUser = () => {
                   </span>
                   <div className="min-w-0">
                     <span className="font-display text-xs sm:text-sm font-semibold text-fg block truncate">
-                      Enroll Face ID (Deep Scan)
+                      Set up Face ID
                     </span>
-                    <span className="text-[11px] text-muted block truncate">
-                      5-pose 478-landmark biometric liveness capture
+                    <span className="text-xs text-muted block truncate">
+                      Takes five photos of the face from different angles
                     </span>
                   </div>
                 </div>
-                <span className="shrink-0 rounded-lg bg-orange px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:brightness-105">
-                  Start Deep Scan
+                <span className="shrink-0 rounded-lg bg-orange px-3 py-1.5 text-xs font-semibold text-navy shadow-sm hover:brightness-105">
+                  Start face scan
                 </span>
               </button>
             )}
             {errors.faceIdData && !existingFaceUser && (
-              <p role="alert" className="mt-1 flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium animate-fade-in">
+              <p role="alert" className="mt-1 flex items-center gap-1.5 pl-0.5 text-xs text-rose-500 font-medium">
                 <ExclamationCircleIcon />
                 <span>{errors.faceIdData}</span>
               </p>
@@ -750,7 +742,7 @@ const RegisterUser = () => {
 
           {statusBanner && (
             <p
-              className={`sm:col-span-2 rounded-[10px] px-3 py-2 text-center text-xs ${
+              className={`sm:col-span-2 rounded-xl px-3 py-2 text-center text-xs ${
                 statusBanner.type === 'ok'
                   ? 'border border-ok/25 bg-ok/10 text-ok'
                   : 'border border-danger/25 bg-danger/10 text-danger'
@@ -765,7 +757,7 @@ const RegisterUser = () => {
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 cursor-pointer rounded-xl border-0 bg-orange px-4 py-2.5 font-display text-sm font-semibold text-white shadow-[0_6px_20px_rgba(240,106,0,0.22)] transition hover:brightness-105 disabled:cursor-wait disabled:opacity-70"
+              className="flex-1 cursor-pointer rounded-xl border-0 bg-orange px-4 py-2.5 font-display text-sm font-semibold text-navy transition hover:brightness-105 disabled:cursor-wait disabled:opacity-70"
             >
               {saving ? 'Registering…' : 'Register user'}
             </button>

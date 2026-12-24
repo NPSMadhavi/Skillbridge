@@ -241,7 +241,7 @@ const CourseAssignments = () => {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
-            Course Assignments
+            Assign courses
           </h1>
           <p className="mt-1 text-sm text-muted">
             Manage course access permissions. Learners can only play courses assigned to their account.
@@ -262,7 +262,7 @@ const CourseAssignments = () => {
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
             </svg>
-            <span>Assign by Learner</span>
+            <span>By learner</span>
           </button>
           <button
             type="button"
@@ -276,7 +276,7 @@ const CourseAssignments = () => {
             <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
             </svg>
-            <span>Assign by Course</span>
+            <span>By course</span>
           </button>
         </div>
       </div>
@@ -284,20 +284,20 @@ const CourseAssignments = () => {
       {/* Overview Stat Badges */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
         <div className="rounded-xl border border-line bg-panel p-3 shadow-xs">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Total Learners</p>
+          <p className="text-xs font-bold text-muted">Total learners</p>
           <p className="mt-0.5 font-display text-xl font-bold text-fg">{users.length}</p>
         </div>
         <div className="rounded-xl border border-line bg-panel p-3 shadow-xs">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Published Courses</p>
+          <p className="text-xs font-bold text-muted">Published courses</p>
           <p className="mt-0.5 font-display text-xl font-bold text-sky">{courses.length}</p>
         </div>
         <div className="rounded-xl border border-line bg-panel p-3 shadow-xs">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Active Enrollments</p>
-          <p className="mt-0.5 font-display text-xl font-bold text-emerald-600">{totalAssignments}</p>
+          <p className="text-xs font-bold text-muted">Active enrollments</p>
+          <p className="mt-0.5 font-display text-xl font-bold text-ok">{totalAssignments}</p>
         </div>
         <div className="rounded-xl border border-line bg-panel p-3 shadow-xs">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Unassigned Learners</p>
-          <p className={`mt-0.5 font-display text-xl font-bold ${unassignedLearnersCount > 0 ? 'text-orange' : 'text-muted'}`}>
+          <p className="text-xs font-bold text-muted">Unassigned learners</p>
+          <p className={`mt-0.5 font-display text-xl font-bold ${unassignedLearnersCount > 0 ? 'text-orange-700' : 'text-muted'}`}>
             {unassignedLearnersCount}
           </p>
         </div>
@@ -309,8 +309,8 @@ const CourseAssignments = () => {
           {/* Left Panel: Learners Directory */}
           <div className="lg:col-span-5 rounded-xl border border-line bg-panel p-3.5 shadow-xs flex flex-col h-[580px]">
             <div className="mb-2.5">
-              <h3 className="font-display text-sm font-bold text-fg">Learners Directory</h3>
-              <p className="text-[11px] text-muted">Select a learner to configure course access</p>
+              <h3 className="font-display text-sm font-bold text-fg">Learners</h3>
+              <p className="text-xs text-muted">Select a learner to configure course access</p>
               
               <div className="relative mt-2">
                 <input
@@ -337,15 +337,24 @@ const CourseAssignments = () => {
                   return (
                     <div
                       key={u.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSelected}
                       onClick={() => handleSelectUser(u)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          handleSelectUser(u)
+                        }
+                      }}
                       className={`flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
                         isSelected
                           ? 'border-sky bg-sky/10 shadow-xs ring-1 ring-sky/30'
                           : 'border-line/70 bg-ink/30 hover:border-line hover:bg-ink/60'
                       }`}
                     >
-                      {u.faceIdData && u.faceIdData.startsWith('data:image/') ? (
-                        <img src={u.faceIdData} alt="" className="h-8 w-8 rounded-lg object-cover shrink-0" />
+                      {u.faceIdData ? (
+                        <img loading="lazy" src={u.faceIdData} alt="" className="h-8 w-8 rounded-lg object-cover shrink-0" />
                       ) : (
                         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-ink font-bold text-muted text-xs">
                           {u.fullName.slice(0, 1)}
@@ -356,13 +365,13 @@ const CourseAssignments = () => {
                           <p className={`text-xs font-semibold truncate ${isSelected ? 'text-sky' : 'text-fg'}`}>
                             {u.fullName}
                           </p>
-                          <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${
+                          <span className={`px-1.5 py-0.5 rounded-full text-xs font-bold shrink-0 ${
                             count > 0 ? 'bg-sky/15 text-sky border border-sky/30' : 'bg-slate-500/10 text-muted border border-slate-500/20'
                           }`}>
-                            {count} {count === 1 ? 'Course' : 'Courses'}
+                            {count} {count === 1 ? 'course' : 'courses'}
                           </span>
                         </div>
-                        <p className="text-[10px] text-muted truncate mt-0.5">
+                        <p className="text-xs text-muted truncate mt-0.5">
                           FIN: {u.finNumber} • {u.email}
                         </p>
                       </div>
@@ -380,8 +389,8 @@ const CourseAssignments = () => {
                 {/* Active Learner Banner */}
                 <div className="flex items-center justify-between border-b border-line pb-3 mb-2.5 shrink-0">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {activeUser.faceIdData && activeUser.faceIdData.startsWith('data:image/') ? (
-                      <img src={activeUser.faceIdData} alt="" className="h-9 w-9 rounded-xl object-cover shrink-0" />
+                    {activeUser.faceIdData ? (
+                      <img loading="lazy" src={activeUser.faceIdData} alt="" className="h-9 w-9 rounded-xl object-cover shrink-0" />
                     ) : (
                       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ink font-bold text-muted text-sm">
                         {activeUser.fullName.slice(0, 1)}
@@ -391,7 +400,7 @@ const CourseAssignments = () => {
                       <h3 className="font-display text-sm font-bold text-fg truncate">
                         {activeUser.fullName}
                       </h3>
-                      <p className="text-[11px] text-muted truncate">
+                      <p className="text-xs text-muted truncate">
                         {activeUser.email} • FIN: {activeUser.finNumber} • {activeUser.country || 'Region'}
                       </p>
                     </div>
@@ -401,18 +410,18 @@ const CourseAssignments = () => {
                     type="button"
                     disabled={savingUserAssignments}
                     onClick={handleSaveUserAssignments}
-                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:brightness-105 transition disabled:opacity-60 shrink-0"
+                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-navy shadow-xs hover:brightness-105 transition disabled:opacity-60 shrink-0"
                   >
-                    {savingUserAssignments ? 'Saving...' : 'Save Assignments'}
+                    {savingUserAssignments ? 'Saving...' : 'Save changes'}
                   </button>
                 </div>
 
                 {/* Subheader & Search */}
                 <div className="flex items-center justify-between gap-3 mb-2 shrink-0 text-xs">
-                  <span className="text-muted font-semibold text-[11px]">
+                  <span className="text-muted font-semibold text-xs">
                     {userAssignedCourseIds.length} of {courses.length} courses assigned
                   </span>
-                  <div className="flex items-center gap-2 text-[11px]">
+                  <div className="flex items-center gap-2 text-xs">
                     <button
                       type="button"
                       onClick={selectAllCoursesForUser}
@@ -461,9 +470,8 @@ const CourseAssignments = () => {
                       const totalLessons = curriculumData.lessons?.length || (curriculumData.curriculum?.length || 1)
 
                       return (
-                        <div
+                        <label
                           key={c.id}
-                          onClick={() => toggleUserCourse(c.id)}
                           className={`flex items-start gap-2.5 p-2.5 rounded-xl border transition cursor-pointer select-none ${
                             isChecked
                               ? 'border-sky bg-sky/5 shadow-xs'
@@ -473,7 +481,7 @@ const CourseAssignments = () => {
                           <input
                             type="checkbox"
                             checked={isChecked}
-                            onChange={() => {}}
+                            onChange={() => toggleUserCourse(c.id)}
                             className="mt-0.5 h-3.5 w-3.5 rounded text-sky focus:ring-sky/40 border-line"
                           />
                           <div className="min-w-0 flex-1">
@@ -481,14 +489,14 @@ const CourseAssignments = () => {
                               <h4 className={`text-xs font-bold leading-snug truncate ${isChecked ? 'text-sky' : 'text-fg'}`}>
                                 {c.title}
                               </h4>
-                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-ink border border-line text-muted uppercase font-bold shrink-0">
+                              <span className="text-xs px-1.5 py-0.5 rounded bg-ink border border-line text-muted font-bold shrink-0">
                                 {c.fileName ? (c.fileName.includes('.') ? c.fileName.split('.').pop().toUpperCase() : 'DOC') : 'COURSE'}
                               </span>
                             </div>
-                            <p className="text-[10px] text-muted line-clamp-1 mt-0.5">
+                            <p className="text-xs text-muted line-clamp-1 mt-0.5">
                               {c.description || 'Interactive course curriculum'}
                             </p>
-                            <div className="flex items-center gap-2 text-[10px] text-muted mt-1 font-medium">
+                            <div className="flex items-center gap-2 text-xs text-muted mt-1 font-medium">
                               <span className="inline-flex items-center gap-1">
                                 <svg className="w-3 h-3 text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
@@ -496,9 +504,9 @@ const CourseAssignments = () => {
                                 <span>{totalLessons} Lessons</span>
                               </span>
                               <span>•</span>
-                              <span className={isChecked ? 'text-emerald-600 font-semibold inline-flex items-center gap-1' : ''}>
+                              <span className={isChecked ? 'text-ok font-semibold inline-flex items-center gap-1' : ''}>
                                 {isChecked && (
-                                  <svg className="w-3 h-3 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                  <svg className="w-3 h-3 text-ok" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                                   </svg>
                                 )}
@@ -506,7 +514,7 @@ const CourseAssignments = () => {
                               </span>
                             </div>
                           </div>
-                        </div>
+                        </label>
                       )
                     })
                   )}
@@ -514,7 +522,7 @@ const CourseAssignments = () => {
 
                 {/* Footer Save Row */}
                 <div className="pt-2.5 border-t border-line flex items-center justify-between shrink-0">
-                  <span className="text-[11px] text-muted">
+                  <span className="text-xs text-muted">
                     {userAssignedCourseIds.length === 0
                       ? 'No courses assigned to this learner'
                       : `Learner can access ${userAssignedCourseIds.length} course(s)`}
@@ -523,9 +531,9 @@ const CourseAssignments = () => {
                     type="button"
                     disabled={savingUserAssignments}
                     onClick={handleSaveUserAssignments}
-                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:brightness-105 transition disabled:opacity-60"
+                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-navy shadow-xs hover:brightness-105 transition disabled:opacity-60"
                   >
-                    {savingUserAssignments ? 'Saving...' : 'Save Assignments'}
+                    {savingUserAssignments ? 'Saving...' : 'Save changes'}
                   </button>
                 </div>
               </>
@@ -545,11 +553,11 @@ const CourseAssignments = () => {
       ) : (
         /* ================= MODE 2: ASSIGN BY COURSE ================= */
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
-          {/* Left Panel: Courses Catalog */}
+          {/* Left Panel: Courses catalog */}
           <div className="lg:col-span-5 rounded-xl border border-line bg-panel p-3.5 shadow-xs flex flex-col h-[580px]">
             <div className="mb-2.5">
-              <h3 className="font-display text-sm font-bold text-fg">Courses Catalog</h3>
-              <p className="text-[11px] text-muted">Select a course to enroll learners in batch</p>
+              <h3 className="font-display text-sm font-bold text-fg">Courses catalog</h3>
+              <p className="text-xs text-muted">Select a course to enroll learners in batch</p>
               
               <div className="relative mt-2">
                 <input
@@ -577,14 +585,23 @@ const CourseAssignments = () => {
                   return (
                     <div
                       key={c.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSelected}
                       onClick={() => setSelectedCourseId(c.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedCourseId(c.id)
+                        }
+                      }}
                       className={`flex items-start gap-2.5 p-2.5 rounded-xl border transition cursor-pointer select-none ${
                         isSelected
                           ? 'border-sky bg-sky/10 shadow-xs ring-1 ring-sky/30'
                           : 'border-line/70 bg-ink/30 hover:border-line hover:bg-ink/60'
                       }`}
                     >
-                      <div className="h-8 w-8 rounded-lg bg-orange/10 border border-orange/20 text-orange grid place-items-center shrink-0">
+                      <div className="h-8 w-8 rounded-lg bg-orange/10 border border-orange/20 text-orange-700 grid place-items-center shrink-0">
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                         </svg>
@@ -594,14 +611,14 @@ const CourseAssignments = () => {
                           <h4 className={`text-xs font-bold truncate ${isSelected ? 'text-sky' : 'text-fg'}`}>
                             {c.title}
                           </h4>
-                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-orange/15 text-orange border border-orange/30 shrink-0 inline-flex items-center gap-1">
-                            <svg className="w-2.5 h-2.5 text-orange" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <span className="px-1.5 py-0.5 rounded-full text-xs font-bold bg-orange/15 text-orange-700 border border-orange/30 shrink-0 inline-flex items-center gap-1">
+                            <svg className="w-2.5 h-2.5 text-orange-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
                             </svg>
                             <span>{enrolledCount}</span>
                           </span>
                         </div>
-                        <p className="text-[10px] text-muted line-clamp-1 mt-0.5">
+                        <p className="text-xs text-muted line-clamp-1 mt-0.5">
                           {c.description || 'Course curriculum'}
                         </p>
                       </div>
@@ -620,14 +637,14 @@ const CourseAssignments = () => {
                 <div className="flex items-center justify-between border-b border-line pb-3 mb-2.5 shrink-0">
                   <div className="min-w-0 pr-3">
                     <div className="flex items-center gap-2">
-                      <span className="text-[8px] px-1.5 py-0.5 rounded bg-orange/90 text-white font-bold uppercase">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-orange/90 text-white font-bold">
                         {activeCourse.fileName ? (activeCourse.fileName.includes('.') ? activeCourse.fileName.split('.').pop().toUpperCase() : 'DOC') : 'COURSE'}
                       </span>
                       <h3 className="font-display text-sm font-bold text-fg truncate">
                         {activeCourse.title}
                       </h3>
                     </div>
-                    <p className="text-[11px] text-muted truncate mt-0.5">
+                    <p className="text-xs text-muted truncate mt-0.5">
                       {activeCourse.description || 'Manage learners enrolled in this course'}
                     </p>
                   </div>
@@ -636,7 +653,7 @@ const CourseAssignments = () => {
                     type="button"
                     disabled={savingCourseAssignments}
                     onClick={handleSaveCourseAssignments}
-                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:brightness-105 transition disabled:opacity-60 shrink-0"
+                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-navy shadow-xs hover:brightness-105 transition disabled:opacity-60 shrink-0"
                   >
                     {savingCourseAssignments ? 'Saving...' : 'Save Enrolled Learners'}
                   </button>
@@ -644,10 +661,10 @@ const CourseAssignments = () => {
 
                 {/* Subheader & Select All */}
                 <div className="flex items-center justify-between gap-3 mb-2 shrink-0 text-xs">
-                  <span className="text-muted font-semibold text-[11px]">
+                  <span className="text-muted font-semibold text-xs">
                     {courseEnrolledUserIds.length} of {users.length} learners enrolled
                   </span>
-                  <div className="flex items-center gap-2 text-[11px]">
+                  <div className="flex items-center gap-2 text-xs">
                     <button
                       type="button"
                       onClick={selectAllLearnersForCourse}
@@ -698,9 +715,8 @@ const CourseAssignments = () => {
                     filteredLearnersForCourse.map((u) => {
                       const isChecked = courseEnrolledUserIds.includes(u.id)
                       return (
-                        <div
+                        <label
                           key={u.id}
-                          onClick={() => toggleCourseUser(u.id)}
                           className={`flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
                             isChecked
                               ? 'border-sky bg-sky/5 shadow-xs'
@@ -710,11 +726,11 @@ const CourseAssignments = () => {
                           <input
                             type="checkbox"
                             checked={isChecked}
-                            onChange={() => {}}
+                            onChange={() => toggleCourseUser(u.id)}
                             className="h-3.5 w-3.5 rounded text-sky focus:ring-sky/40 border-line"
                           />
-                          {u.faceIdData && u.faceIdData.startsWith('data:image/') ? (
-                            <img src={u.faceIdData} alt="" className="h-8 w-8 rounded-lg object-cover shrink-0" />
+                          {u.faceIdData ? (
+                            <img loading="lazy" src={u.faceIdData} alt="" className="h-8 w-8 rounded-lg object-cover shrink-0" />
                           ) : (
                             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-ink font-semibold text-muted text-xs">
                               {u.fullName.slice(0, 1)}
@@ -725,15 +741,15 @@ const CourseAssignments = () => {
                               <p className={`text-xs font-semibold truncate ${isChecked ? 'text-sky' : 'text-fg'}`}>
                                 {u.fullName}
                               </p>
-                              <span className="text-[10px] text-muted shrink-0">
+                              <span className="text-xs text-muted shrink-0">
                                 {u.finNumber}
                               </span>
                             </div>
-                            <p className="text-[10px] text-muted truncate">
+                            <p className="text-xs text-muted truncate">
                               {u.email} • {u.country || 'Region'}
                             </p>
                           </div>
-                        </div>
+                        </label>
                       )
                     })
                   )}
@@ -741,7 +757,7 @@ const CourseAssignments = () => {
 
                 {/* Footer Save Row */}
                 <div className="pt-2.5 border-t border-line flex items-center justify-between shrink-0">
-                  <span className="text-[11px] text-muted">
+                  <span className="text-xs text-muted">
                     {courseEnrolledUserIds.length === 0
                       ? 'No learners enrolled in this course'
                       : `${courseEnrolledUserIds.length} learner(s) can play this course`}
@@ -750,7 +766,7 @@ const CourseAssignments = () => {
                     type="button"
                     disabled={savingCourseAssignments}
                     onClick={handleSaveCourseAssignments}
-                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:brightness-105 transition disabled:opacity-60"
+                    className="cursor-pointer rounded-lg border-0 bg-orange px-3.5 py-1.5 text-xs font-bold text-navy shadow-xs hover:brightness-105 transition disabled:opacity-60"
                   >
                     {savingCourseAssignments ? 'Saving...' : 'Save Enrolled Learners'}
                   </button>

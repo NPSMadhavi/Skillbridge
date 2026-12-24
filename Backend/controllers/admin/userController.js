@@ -229,7 +229,9 @@ export const getUsers = async (req, res) => {
   try {
     const users = await prisma.user.findMany({
       orderBy: { registeredAt: 'desc' },
-      include: {
+      select: {
+        id: true, fullName: true, email: true, finNumber: true, preferredLanguage: true,
+        country: true, phone: true, status: true, registeredAt: true,
         assignments: {
           include: {
             course: { select: { id: true, title: true } },
@@ -237,6 +239,10 @@ export const getUsers = async (req, res) => {
         },
       },
     });
+    const withPhoto = new Set((await prisma.user.findMany({
+      where: { faceImage: { startsWith: 'data:image/' } },
+      select: { id: true },
+    })).map((u) => u.id));
 
     const allProgress = await prisma.courseProgress.findMany();
 
@@ -261,7 +267,7 @@ export const getUsers = async (req, res) => {
         country: user.country,
         phone: user.phone || '',
         status: user.status,
-        faceIdData: user.faceImage, // raw base64 image data
+        hasPhoto: withPhoto.has(user.id),
         registeredAt: user.registeredAt,
         assignedCourses,
         assignedCourseIds,
@@ -277,6 +283,29 @@ export const getUsers = async (req, res) => {
   } catch (error) {
     console.error('Get users error:', error);
     res.status(500).json({ error: 'An error occurred while fetching users.' });
+  }
+};
+
+/** All or nothing: a course id that does not exist must not cost the learner their other courses. */
+const replaceUserCourses = (userId, courseIds) => prisma.$transaction([
+  prisma.userCourseAssignment.deleteMany({ where: { userId } }),
+  prisma.userCourseAssignment.createMany({
+    data: courseIds.map((courseId) => ({ userId, courseId })),
+    skipDuplicates: true,
+  }),
+]);
+
+/** One learner's photo. The list only says who has one, so it stays small. */
+export const getUserPhoto = async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.params.id }, select: { faceImage: true } });
+    const [, type, data] = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s.exec(user?.faceImage || '') || [];
+    if (!data) return res.status(404).json({ error: 'No photo.' });
+    res.set({ 'Content-Type': type, 'Cache-Control': 'private, no-cache' });
+    res.send(Buffer.from(data, 'base64'));
+  } catch (error) {
+    console.error('User photo error:', error);
+    res.status(500).json({ error: 'The photo could not be loaded.' });
   }
 };
 
@@ -406,13 +435,7 @@ export const updateUser = async (req, res) => {
 
     // Update course assignments if provided
     if (Array.isArray(assignedCourseIds)) {
-      await prisma.userCourseAssignment.deleteMany({ where: { userId: id } });
-      if (assignedCourseIds.length > 0) {
-        await prisma.userCourseAssignment.createMany({
-          data: assignedCourseIds.map(cId => ({ userId: id, courseId: cId })),
-          skipDuplicates: true,
-        });
-      }
+      await replaceUserCourses(id, assignedCourseIds);
     }
 
     const assignments = await prisma.userCourseAssignment.findMany({
@@ -456,17 +479,7 @@ export const assignCoursesToUser = async (req, res) => {
       return res.status(404).json({ error: 'User not found.' });
     }
 
-    // Delete existing and set new assignments
-    await prisma.userCourseAssignment.deleteMany({ where: { userId: id } });
-    if (courseIds.length > 0) {
-      await prisma.userCourseAssignment.createMany({
-        data: courseIds.map(courseId => ({
-          userId: id,
-          courseId,
-        })),
-        skipDuplicates: true,
-      });
-    }
+    await replaceUserCourses(id, courseIds);
 
     const assignments = await prisma.userCourseAssignment.findMany({
       where: { userId: id },

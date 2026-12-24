@@ -86,7 +86,7 @@ STRICT SOURCE-GROUNDING RULES:
 3. Preserve the original teaching sequence.
 4. Do NOT introduce new topics, invent examples, or add outside facts.
 5. Do NOT omit important source information or repeat unrelated content.
-6. Retain standard technical acronyms and terms (such as CPU, GPU, TPU, NPU, RAM, VRAM, HDD, SSD, AI, API, PPE, 5S) in English alongside natural ${langInfo.name} grammar.
+6. Retain standard technical acronyms and terms in English alongside natural ${langInfo.name} grammar.
 7. Output ONLY the clean ${langInfo.name} translation in Markdown — no preamble or meta-commentary.`;
 
     const blocks = splitIntoTranslationBlocks(cleanSource, 1000);

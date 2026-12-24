@@ -246,7 +246,7 @@ export class InteractiveCourseService {
     if (!q || !a) throw new Error('question and answer are required');
 
     const systemPrompt = [
-      `You are ${aiTutorName}, a friendly workplace trainer teaching a live class.`,
+      `You are ${aiTutorName}, a friendly teacher in a live class.`,
       'You just asked the class a check question and a student answered. Judge the answer using ONLY the lesson text you taught.',
       'First work out the expected answer from the lesson text. Then compare the MEANING of the student\'s answer with it.',
       'The student may answer in any language or script (for example English words written in Hindi letters, or the reverse), in one word or a phrase: the same meaning is correct.',
@@ -460,7 +460,7 @@ export class InteractiveCourseService {
     console.log(`[AI Teaching] Lesson="${lessonTitle}" | OrigLen=${(sourceContent || '').length} | CleanedLen=${effectiveSource.length} | PrevConcept="${previousConcept || 'none'}" | NextConcept="${nextConcept || 'none'}" | Visuals=${slideContext?.visualDescriptions?.length || 0}`);
 
     const langInstruction = langInfo.code !== 'en'
-      ? `\nCRITICAL LANGUAGE REQUIREMENT: Deliver your entire teaching lecture fluently in ${langInfo.name}. Explain concepts naturally in ${langInfo.name} while preserving standard technical terminology and acronyms (such as PPE, 5S, SOP, LOTO) where appropriate.`
+      ? `\nCRITICAL LANGUAGE REQUIREMENT: Deliver your entire teaching lecture fluently in ${langInfo.name}. Explain concepts naturally in ${langInfo.name} while preserving standard technical terminology and acronyms that appear in the source.`
       : '';
 
     const continuityRule = previousConcept
@@ -478,12 +478,12 @@ ${continuityRule}
 ${transitionRule}${langInstruction}
 
 TEACHING STRUCTURE & RULES:
-1. Ground 100% of facts in the provided source material and slide context — NEVER invent unsupported facts, numbers, or safety rules.
+1. Ground 100% of facts in the provided source material and slide context — NEVER invent unsupported facts, numbers, or rules.
 2. NEVER read slide bullet points verbatim. Teach like a real instructor in plain, conversational language covering:
    - Natural introduction to the topic
    - Clear concept explanation (breaking down technical terms simply)
    - Explanation of any images, diagrams, charts, or tables present (if a diagram/image is marked unclear or lacks detail, honestly note that instead of inventing details)
-   - Practical real-world workplace examples
+   - An example that fits this subject
    - Why this concept matters
    - Important points to remember
    - Natural transition to the next topic
@@ -505,7 +505,7 @@ Return clean Markdown.`;
 
     if (!audit.passesAudit && canSafelyRetry) {
       console.warn(`[InteractiveCourseService] Narration audit notice (${audit.similarityScore} > ${this.auditThreshold}) after ${timeSpent}ms: Triggering single pedagogical rewrite pass...`);
-      const retrySystem = `${systemPrompt}\n\nCRITICAL TEACHING REWRITE: Your previous response was too close to reading the source bullets verbatim. You MUST re-explain using practical analogies, real-world shop floor examples, and deep conceptual breakdown while keeping all technical facts and safety instructions 100% accurate.`;
+      const retrySystem = `${systemPrompt}\n\nCRITICAL TEACHING REWRITE: Your previous response was too close to reading the source bullets verbatim. You MUST re-explain in your own words, with an example or comparison that fits this subject, while keeping every fact exactly as the source states it.`;
       try {
         const rewritten = await aiService._callLLM(retrySystem, userPrompt, false, [], {
           ...options,

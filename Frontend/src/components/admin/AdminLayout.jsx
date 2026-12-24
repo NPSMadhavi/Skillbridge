@@ -66,7 +66,7 @@ const navItems = [
   },
   {
     to: '/admin/courses',
-    label: 'Course Manager',
+    label: 'Courses',
     icon: (
       <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" strokeLinecap="round" strokeLinejoin="round" />
@@ -75,7 +75,7 @@ const navItems = [
   },
   {
     to: '/admin/assignments',
-    label: 'Course Assignments',
+    label: 'Assign courses',
     icon: (
       <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
@@ -84,7 +84,7 @@ const navItems = [
   },
   {
     to: '/admin/admins',
-    label: 'Company Admins',
+    label: 'Company admins',
     icon: (
       <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" strokeLinecap="round" strokeLinejoin="round" />
@@ -93,7 +93,7 @@ const navItems = [
   },
   {
     to: '/admin/ai-settings',
-    label: 'AI Tutor & Wake Word',
+    label: 'AI tutor',
     icon: (
       <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
@@ -152,7 +152,7 @@ const AdminLayout = () => {
   }
 
   const linkClass = ({ isActive }) =>
-    `w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-semibold transition cursor-pointer ${isActive
+    `w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold transition cursor-pointer ${isActive
       ? 'bg-navy text-white shadow-sm'
       : 'text-muted hover:bg-ink hover:text-fg'
     }`
@@ -173,7 +173,7 @@ const AdminLayout = () => {
           }`}
       >
         <div className="h-16 px-4 flex items-center border-b border-line shrink-0">
-          <img src={logo} alt="SkillBridge" className="h-11 w-auto max-w-full object-contain" />
+          <img src={logo} alt="SkillBridge" className="h-13 w-auto max-w-full object-contain" />
         </div>
 
         <nav className="flex flex-1 flex-col gap-1 px-2.5 py-3.5 overflow-y-auto" aria-label="Admin">
@@ -192,7 +192,7 @@ const AdminLayout = () => {
 
         <div className="border-t border-line px-3 py-3 shrink-0 space-y-2">
           <div className="rounded-xl bg-ink px-3 py-2 border border-line/50">
-            <p className="text-[10px] uppercase font-bold text-muted tracking-wider">Signed in as</p>
+            <p className="text-xs text-muted">Signed in as</p>
             <p className="truncate text-xs font-semibold text-fg mt-0.5">{admin.email}</p>
           </div>
 

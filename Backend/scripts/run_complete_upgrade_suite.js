@@ -100,13 +100,13 @@ in order to prevent unexpected energization.
   // 3. Technical Acronym & Measurement Unit Expansions
   // -------------------------------------------------------------------------
   console.log('\n--- 3. Testing Technical Acronym & Unit Expansions ---');
-  await test('Expands PPE, SOP, OSHA, LOTO, ISO 45001, dB, and kPa naturally', () => {
+  await test('Says OSHA, ISO 45001, dB, and kPa naturally and does not guess what PPE, SOP or LOTO mean', () => {
     const raw = 'Strictly follow SOP and ensure PPE is worn under OSHA guidelines and ISO 45001. Always apply LOTO procedures. Sound level must not exceed 85 dB at 150 kPa.';
     const speech = interactiveCourseService.prepareTeachingNarration(raw, 'en');
-    assert(speech.includes('Personal Protective Equipment'), 'PPE must expand');
-    assert(speech.includes('Standard Operating Procedure'), 'SOP must expand');
+    assert(speech.includes('PPE'), 'PPE stays as written');
+    assert(speech.includes('SOP'), 'SOP stays as written');
     assert(speech.includes('O-SHA'), 'OSHA must expand');
-    assert(speech.includes('Lockout Tagout'), 'LOTO must expand');
+    assert(speech.includes('LOTO'), 'LOTO stays as written');
     assert(speech.includes('I-S-O forty-five thousand and one'), 'ISO 45001 must expand');
     assert(speech.includes('85 decibels'), 'dB must expand');
     assert(speech.includes('150 kilopascals'), 'kPa must expand');

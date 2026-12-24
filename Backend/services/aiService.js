@@ -13,6 +13,7 @@ import {
 } from '../utils/contentQuality.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
 import { prepareSlides, prepareSections, planLessons, chunkUnits } from './lessonPlanner.js';
+import { writeLessonQuiz } from './lessonQuiz.js';
 import aiConfig, { openAiReady } from '../config/aiConfig.js';
 
 dotenv.config();
@@ -602,14 +603,14 @@ ${context ? `Relevant context: ${context.slice(0, 3000)}` : ''}`;
     const systemPrompt = `You are SkillBridge AI Tutor (ARIA), a professional human master teacher delivering an engaging, supportive classroom lesson.
 Deliver your teaching with a natural, warm, human-like voice, clear pronunciation, and a comfortable, consistent teaching pace.
 
-CLASSROOM TEACHING & SAFETY RULES:
+TEACHING RULES:
 - Ground your explanation strictly in the verified document content.
-- TEACH THE ACTUAL CONCEPTS, SAFETY PROTOCOLS, MANDATORY REQUIREMENTS, AND OPERATIONAL INSTRUCTIONS.
+- Teach what this material actually says. Decide yourself how to explain it so that it suits its subject.
 - Explain difficult concepts patiently with smooth transitions, gentle emphasis on key points, and a conversational human tone.
 - NEVER describe the visual geometry or layout coordinates of the slide (DO NOT say: "On the left side", "In this picture we see names", "At the bottom of the screen", "There is a diagram on the right").
 - NEVER recite template tags or software noise (DO NOT say: "Text Placeholder", "Date Placeholder", "Footer Placeholder", font names, or file paths).
 - When explaining bullet points, present them clearly with natural breaks so the student feels personally coached in a classroom.
-- Explain WHY these procedures matter and HOW to comply safely on the job.
+- Explain why it matters and how it is used, as far as the material supports it.
 - Sound friendly, confident, encouraging, and expressive rather than robotic or monotonic.
 - DO NOT generate thinking tags or internal monologue. Immediately output valid JSON.
 ${language && language !== 'en' ? `- Provide the spoken_explanation, key_points, safety_warnings, and suggested_next_transition in ${language}.` : ''}
@@ -618,9 +619,9 @@ Return structured output containing ONLY valid JSON matching:
 {
   "page_or_slide_number": ${pageNum},
   "title": "${pageTitle.replace(/"/g, '\\"')}",
-  "spoken_explanation": "Natural, instructional spoken teaching lecture for this exact slide (explaining the concepts, rules, and procedures clearly)...",
-  "key_points": ["Key procedural takeaway 1", "Key compliance takeaway 2", "Key safety rule 3"],
-  "safety_warnings": ["Crucial workplace precautions, hazard warnings, or mandatory compliance limits"],
+  "spoken_explanation": "Natural, instructional spoken teaching lecture for this exact slide ...",
+  "key_points": ["The most important points of this material"],
+  "safety_warnings": ["Warnings the material itself gives; an empty list when it gives none"],
   "suggested_next_transition": "Short transition phrase guiding the student to the next topic"
 }`;
 
@@ -632,65 +633,22 @@ ${cleanSourceContent.slice(0, 10000)}
 
 Deliver your instructional lecture for this slide.`;
 
-    try {
-      const response = await this._callLLM(systemPrompt, userPrompt, true, [], options);
-      const parsed = this._parseJsonObject(response);
-      if (parsed && (parsed.spoken_explanation || parsed.title)) {
-        const spoken = cleanUnsupportedWords(stripSlidePlaceholders(parsed.spoken_explanation || parsed.explanation || ''));
-        const keyPoints = (Array.isArray(parsed.key_points) ? parsed.key_points : [])
-          .map(kp => cleanUnsupportedWords(stripSlidePlaceholders(kp)))
-          .filter(kp => kp && kp.length > 5 && !isBinaryNoiseText(kp));
-        const safetyWarnings = (Array.isArray(parsed.safety_warnings) ? parsed.safety_warnings : [])
-          .map(sw => cleanUnsupportedWords(stripSlidePlaceholders(sw)))
-          .filter(sw => sw && sw.length > 5 && !isBinaryNoiseText(sw));
+    const parsed = this._parseJsonObject(await this._callLLM(systemPrompt, userPrompt, true, [], options));
+    const spoken = cleanUnsupportedWords(stripSlidePlaceholders(parsed?.spoken_explanation || parsed?.explanation || ''));
+    if (!spoken) throw new Error('The model returned no explanation');
 
-        return {
-          page_or_slide_number: parsed.page_or_slide_number || pageNum,
-          title: cleanUnsupportedWords(stripSlidePlaceholders(parsed.title || pageTitle)),
-          spoken_explanation: spoken,
-          key_points: keyPoints,
-          safety_warnings: safetyWarnings,
-          suggested_next_transition: parsed.suggested_next_transition || 'Let us proceed to the next section.',
-          isAiTaught: true
-        };
-      }
-    } catch (err) {
-      console.warn('[AIService] explainVisibleContent LLM notice, using structured fallback:', err.message);
-    }
-
-    // Instructional fallback grounded in clean takeaway concepts — NEVER raw OCR or layout tags
-    const rawBullets = Array.isArray(contentInfo.bulletPoints) ? contentInfo.bulletPoints : [];
-    const bulletList = rawBullets
-      .map(b => cleanUnsupportedWords(stripSlidePlaceholders(b)))
-      .map(b => b.replace(/^[-*•➔\d\.\)\s]+/g, '').replace(/[#*_~`^|<>]/g, '').trim())
-      .filter(b => b && b.length > 3 && !isBinaryNoiseText(b) && !/^(text|date|footer)\s*placeholder/i.test(b));
-
-    const cleanBulletsSummary = bulletList.length > 0
-      ? bulletList.slice(0, 4).join(', ')
-      : '';
-
-    let spokenText = '';
-    if (cleanBulletsSummary) {
-      spokenText = `In this section on ${pageTitle}, please make sure you understand the following key requirements: ${cleanBulletsSummary}. Strictly complying with these operational procedures ensures safety and regulatory compliance on site.`;
-    } else {
-      spokenText = `In this section on ${pageTitle}, we review essential workplace guidelines. Please follow the operational standards carefully to maintain safety on the job.`;
-    }
-
-    const keyPoints = bulletList.length > 0
-      ? bulletList.slice(0, 5)
-      : [
-        `Master all required procedures for ${pageTitle}`,
-        `Maintain strict compliance with workplace safety protocols and operational standards`
-      ];
+    const cleanList = (items) => (Array.isArray(items) ? items : [])
+      .map(item => cleanUnsupportedWords(stripSlidePlaceholders(item)))
+      .filter(item => item && item.length > 5 && !isBinaryNoiseText(item));
 
     return {
-      page_or_slide_number: pageNum,
-      title: pageTitle,
-      spoken_explanation: spokenText,
-      key_points: keyPoints,
-      safety_warnings: [],
-      suggested_next_transition: `Proceed to slide ${pageNum + 1} when ready.`,
-      isAiTaught: false
+      page_or_slide_number: parsed.page_or_slide_number || pageNum,
+      title: cleanUnsupportedWords(stripSlidePlaceholders(parsed.title || pageTitle)),
+      spoken_explanation: spoken,
+      key_points: cleanList(parsed.key_points),
+      safety_warnings: cleanList(parsed.safety_warnings),
+      suggested_next_transition: parsed.suggested_next_transition || '',
+      isAiTaught: true
     };
   }
 
@@ -726,31 +684,6 @@ Deliver your instructional lecture for this slide.`;
     return unique.join('\n').trim();
   }
 
-  _compactSlideSummaries(slides, maxChars = 16000) {
-    const lines = [];
-    for (const s of slides || []) {
-      const teaching = this._slideTeachingText(s).replace(/\s+/g, ' ').trim();
-      const title = isGarbageTitle(s.title) ? '' : String(s.title).trim();
-      const body = teaching.slice(0, 220);
-      lines.push(`Slide ${s.slideNumber}${title ? ` | ${title}` : ''}: ${body || '(image slide — describe from vision if present)'}`);
-    }
-    let out = lines.join('\n');
-    if (out.length > maxChars) {
-      out = `${out.slice(0, maxChars)}\n[Additional slides omitted for length. Cover the whole deck by grouping remaining slides into existing topics.]`;
-    }
-    return out;
-  }
-
-  _sampleSlides(slides, max = 80) {
-    if (!Array.isArray(slides) || slides.length <= max) return slides || [];
-    const out = [];
-    const step = slides.length / max;
-    for (let i = 0; i < max; i++) {
-      out.push(slides[Math.min(slides.length - 1, Math.floor(i * step))]);
-    }
-    return out;
-  }
-
   _lessonDuration(index, lesson = null) {
     const exp = lesson?.explanation || lesson?.explanations?.en || '';
     if (exp && exp.length > 30) {
@@ -765,23 +698,6 @@ Deliver your instructional lecture for this slide.`;
     const m = Math.floor(baseSecs / 60).toString().padStart(2, '0');
     const s = Math.floor(baseSecs % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
-  }
-
-  _defaultQuiz(courseTitle, lessonTitle) {
-    const topic = lessonTitle || courseTitle;
-    return [
-      {
-        question: `What is the main purpose of "${topic}"?`,
-        options: [
-          `To learn and follow the required procedures for ${topic}`,
-          'To skip safety checks',
-          'To ignore workplace rules',
-          'None of the above'
-        ],
-        answerIndex: 0,
-        explanation: `This lesson trains learners to follow the required procedures for ${topic}.`
-      }
-    ];
   }
 
   /**
@@ -850,74 +766,6 @@ Deliver your instructional lecture for this slide.`;
       }
     }
     return out;
-  }
-
-  async generateOutlineFromExtracted({ title = '', fileName = 'Course', slides = [], pages = [], text = '' } = {}) {
-    const hasSlides = Array.isArray(slides) && slides.length > 0;
-    const hasPages = Array.isArray(pages) && pages.length > 0;
-
-    let summaryItems = [];
-    if (hasSlides) {
-      summaryItems = slides.map(s => {
-        const txt = this._slideTeachingText(s) || s.fullText || s.title || '';
-        return `[Slide ${s.slideNumber}]: ${stripSlidePlaceholders(txt).replace(/\s+/g, ' ').slice(0, 220)}`;
-      });
-    } else if (hasPages) {
-      summaryItems = pages.map(p => {
-        const pNum = p.page_number || p.pageNumber || 1;
-        const txt = p.text || p.title || '';
-        return `[Page ${pNum}]: ${stripSlidePlaceholders(txt).replace(/\s+/g, ' ').slice(0, 220)}`;
-      });
-    } else if (text && text.trim()) {
-      const clean = stripSlidePlaceholders(text).replace(/\s+/g, ' ').trim();
-      for (let i = 0; i < clean.length && summaryItems.length < 25; i += 400) {
-        summaryItems.push(`[Section ${summaryItems.length + 1}]: ${clean.slice(i, i + 300)}`);
-      }
-    }
-
-    const context = summaryItems.join('\n').slice(0, 5800);
-    if (!context.trim()) return null;
-
-    const systemPrompt = `You are an expert curriculum designer for SkillBridge.
-Group the provided document slides/pages into logical topic-based modules and lessons (e.g., PPE, Driver Wellness, Vehicle Checks, Trailer Operations, Load Securing — NEVER repeat generic slide banners like "Safe Work Procedures" as multiple lesson titles).
-Every lesson title MUST be unique and describe the specific topic taught in those pages.
-Cover all slides/pages in document order.
-Return ONLY valid JSON matching this exact schema:
-{"modules":[{"title":"Module Title","lessons":[{"title":"Unique Lesson Title","pages":[1,2]}]}]}`;
-
-    const userPrompt = `Document: ${title || cleanFileStem(fileName)}\n\nExtracted Content:\n${context}`;
-
-    try {
-      const raw = await this._callGateway(systemPrompt, userPrompt, true, [], { timeoutMs: aiConfig.jsonTimeoutMs });
-      const parsed = this._parseJsonObject(raw);
-      if (!parsed || !Array.isArray(parsed.modules) || parsed.modules.length === 0) return null;
-
-      const flatLessons = [];
-      for (const mod of parsed.modules) {
-        const modTitle = stripSlidePlaceholders(mod?.title || '') || 'Core Module';
-        for (const l of (mod?.lessons || [])) {
-          const lTitle = stripSlidePlaceholders(l?.title || '');
-          if (!lTitle || isGarbageTitle(lTitle)) continue;
-          const pgList = Array.isArray(l?.pages)
-            ? l.pages.map(Number).filter(n => Number.isFinite(n) && n > 0)
-            : [];
-          flatLessons.push({
-            title: lTitle,
-            moduleTitle: modTitle,
-            sourceSlides: pgList.length > 0 ? pgList : [flatLessons.length + 1],
-          });
-        }
-      }
-      if (flatLessons.length === 0) return null;
-
-      if (hasSlides) {
-        return this._sanitizeGeneratedCourse({ lessons: flatLessons }, slides, fileName);
-      }
-      return this._buildCourseFromLessons(fileName, flatLessons);
-    } catch (err) {
-      console.warn('[AIService] Qwen outline generation fallback notice:', err.message);
-      return null;
-    }
   }
 
   _buildCourseFromLessons(fileName, lessons, quiz = null) {
@@ -999,7 +847,7 @@ Return ONLY valid JSON matching this exact schema:
         chapterTitle: formattedTitle,
         moduleId: 1,
         moduleTitle: formattedTitle,
-        title: `${formattedTitle} Core Training`,
+        title: formattedTitle,
         sourceSlides: [1],
         duration: '02:30',
         status: 'active'
@@ -1007,7 +855,7 @@ Return ONLY valid JSON matching this exact schema:
       modulesMap.push({
         id: 'mod_1',
         title: formattedTitle,
-        lessons: [{ id: 1, title: `${formattedTitle} Core Training`, duration: '02:30' }],
+        lessons: [{ id: 1, title: formattedTitle, duration: '02:30' }],
         duration: '3m',
         locked: false
       });
@@ -1019,9 +867,9 @@ Return ONLY valid JSON matching this exact schema:
       : `Structured course covering ${formattedTitle}.`;
 
     return {
-      title: modTitles[0] && modTitles[0].length >= 8 ? modTitles[0] : `${formattedTitle} Training Program`,
+      title: modTitles[0] && modTitles[0].length >= 8 ? modTitles[0] : formattedTitle,
       description: contentDesc,
-      learning: modulesMap.slice(0, 8).map(m => `Understand and apply: ${m.title}`),
+      learning: modulesMap.slice(0, 8).map(m => m.title),
       includes: [
         'Interactive ARIA AI Avatar Tutoring',
         `${normalized.length} training lessons`,
@@ -1030,7 +878,7 @@ Return ONLY valid JSON matching this exact schema:
       ],
       curriculum: modulesMap,
       lessons: normalized,
-      quiz: Array.isArray(quiz) && quiz.length > 0 ? quiz : this._defaultQuiz(formattedTitle, normalized[0]?.title)
+      quiz: Array.isArray(quiz) ? quiz : []
     };
   }
 
@@ -1088,136 +936,6 @@ Return ONLY valid JSON matching this exact schema:
     }
 
     return this._buildCourseFromLessons(fileName, lessons);
-  }
-
-  _sanitizeGeneratedCourse(parsed, slides, fileName) {
-    const slideCount = (slides || []).length;
-    let lessons = Array.isArray(parsed?.lessons) ? parsed.lessons : [];
-    lessons = lessons.filter(l => l && !isGarbageTitle(l.title) && !isPlaceholderTitle(l.title));
-
-    if (lessons.length === 0) {
-      return this._groupSlidesIntoLessons(slides, fileName);
-    }
-
-    // 1. Deduplicate lessons covering the exact same slides; merge or differentiate duplicate titles
-    const seenSlideKeys = new Set();
-    const seenTitleIdx = new Map();
-    const deduped = [];
-    for (const l of lessons) {
-      const snsArr = Array.isArray(l.sourceSlides) ? l.sourceSlides.map(Number).filter(Number.isFinite) : [];
-      const sns = [...snsArr].sort((a, b) => a - b).join(',');
-      if (sns && seenSlideKeys.has(sns)) continue;
-      if (sns) seenSlideKeys.add(sns);
-
-      let cleanTitle = stripSlidePlaceholders(l.title) || l.title;
-      const key = String(cleanTitle || '').trim().toLowerCase();
-      if (key && seenTitleIdx.has(key)) {
-        const prevIdx = seenTitleIdx.get(key);
-        const prev = deduped[prevIdx];
-        const prevSlides = Array.isArray(prev.sourceSlides) ? prev.sourceSlides : [];
-        const isAdjacent = prevSlides.length > 0 && snsArr.length > 0 && Math.abs(Math.min(...snsArr) - Math.max(...prevSlides)) <= 2;
-        if (isAdjacent && prevSlides.length + snsArr.length <= 8) {
-          prev.sourceSlides = [...new Set([...prevSlides, ...snsArr])];
-          continue;
-        }
-        // Otherwise differentiate using slide subheading or page range
-        const firstSlideObj = snsArr.length > 0 ? slides.find(s => s.slideNumber === snsArr[0]) : null;
-        const sub = firstSlideObj ? firstUsefulTitleLine(this._slideTeachingText(firstSlideObj)) : '';
-        if (sub && sub.toLowerCase() !== key && !seenTitleIdx.has(sub.toLowerCase())) {
-          cleanTitle = sub;
-        } else if (snsArr.length > 0) {
-          cleanTitle = `${cleanTitle} (Slides ${snsArr[0]}${snsArr.length > 1 ? `–${snsArr[snsArr.length - 1]}` : ''})`;
-        } else {
-          cleanTitle = `${cleanTitle} (Part ${deduped.length + 1})`;
-        }
-      }
-      if (cleanTitle) seenTitleIdx.set(cleanTitle.toLowerCase(), deduped.length);
-      deduped.push({
-        ...l,
-        title: cleanTitle,
-        sourceSlides: snsArr.length > 0 ? snsArr : l.sourceSlides
-      });
-    }
-    lessons = deduped.length ? deduped : lessons;
-
-    // 2. Prevent over-fragmentation: aim for meaningful chunks of 2-5 slides per lesson
-    const maxTarget = slideCount > 0 ? Math.min(14, Math.max(4, Math.ceil(slideCount / 2.5))) : 16;
-    if (lessons.length > maxTarget) {
-      const groupSize = Math.ceil(lessons.length / maxTarget);
-      const merged = [];
-      for (let i = 0; i < lessons.length; i += groupSize) {
-        const group = lessons.slice(i, i + groupSize);
-        const sourceSlides = [...new Set(group.flatMap(l => Array.isArray(l.sourceSlides) ? l.sourceSlides : []))];
-        merged.push({
-          ...group[0],
-          title: group.length > 1 && !group[0].title.includes('&') ? `${group[0].title} & Applications` : group[0].title,
-          moduleTitle: group[0].moduleTitle || group[0].chapterTitle,
-          sourceSlides
-        });
-      }
-      lessons = merged;
-    }
-
-    // 3. Ensure COMPLETE presentation slide coverage across all lessons (no dropped slides!)
-    if (slideCount > 0) {
-      const covered = new Set(lessons.flatMap(l => Array.isArray(l.sourceSlides) ? l.sourceSlides : []));
-      const uncoveredSlides = [];
-      for (let s = 1; s <= slideCount; s++) {
-        if (!covered.has(s)) uncoveredSlides.push(s);
-      }
-
-      if (uncoveredSlides.length > 0) {
-        console.log(`[AIService] ${uncoveredSlides.length} slides were not covered by LLM pass. Grouping into supplemental lessons.`);
-        const groupSize = Math.max(2, Math.min(6, Math.ceil(uncoveredSlides.length / 5)));
-        const cleanName = cleanFileStem(fileName);
-
-        for (let i = 0; i < uncoveredSlides.length; i += groupSize) {
-          const subGroup = uncoveredSlides.slice(i, i + groupSize);
-          const firstSlideNum = subGroup[0];
-          const firstSlideObj = slides.find(s => s.slideNumber === firstSlideNum);
-          let title = '';
-          if (firstSlideObj) {
-            title = firstUsefulTitleLine(this._slideTeachingText(firstSlideObj));
-            if (!title && firstSlideObj.title && !isGarbageTitle(firstSlideObj.title) && !isPlaceholderTitle(firstSlideObj.title)) {
-              title = stripSlidePlaceholders(firstSlideObj.title);
-            }
-          }
-          if (!title) {
-            title = `${cleanName}: Part ${lessons.length + 1}`;
-          }
-
-          const modIdx = Math.floor(lessons.length / 3) + 1;
-          lessons.push({
-            title,
-            moduleTitle: `${cleanName} Module ${modIdx}`,
-            sourceSlides: subGroup,
-            duration: this._lessonDuration(lessons.length)
-          });
-        }
-      }
-    }
-
-    const course = this._buildCourseFromLessons(fileName, lessons, parsed.quiz);
-    if (parsed.title && !isGarbageTitle(parsed.title)) course.title = stripSlidePlaceholders(parsed.title);
-    if (parsed.description) course.description = stripSlidePlaceholders(parsed.description);
-    if (Array.isArray(parsed.learning) && parsed.learning.length) course.learning = parsed.learning.map(stripSlidePlaceholders);
-    if (Array.isArray(parsed.includes) && parsed.includes.length) course.includes = parsed.includes;
-
-    course.lessons = course.lessons.map((l, idx) => {
-      let matchedSlides = (l.sourceSlides || []).filter(n => n >= 1 && n <= Math.max(1, slideCount));
-      if (matchedSlides.length === 0 && slideCount > 0) {
-        const byTitle = slides.filter(s =>
-          l.title && s.title && !isGarbageTitle(s.title) && (
-            l.title.toLowerCase().includes(String(s.title).toLowerCase()) ||
-            String(s.title).toLowerCase().includes(l.title.toLowerCase())
-          )
-        ).map(s => s.slideNumber);
-        matchedSlides = byTitle.length ? byTitle : [Math.min(slideCount, idx + 1)];
-      }
-      return { ...l, sourceSlides: matchedSlides };
-    });
-
-    return course;
   }
 
   async _chunkByCurriculumLessons(fileName, docMetadata = {}) {
@@ -1496,7 +1214,7 @@ CRITICAL ARCHITECTURE RULES (MEANING-BASED CHUNKING):
 
 4. POWERPOINT & MULTI-SLIDE INTELLIGENCE:
    - DO NOT assume 1 slide = 1 chunk!
-   - If multiple consecutive slides together explain one larger concept (e.g. Slide 10: "Neural Networks", Slide 11: "Architecture", Slide 12: "Input Layer", Slide 13: "Hidden Layer", Slide 14: "Output Layer"), COMBINE them into ONE coherent semantic knowledge unit!
+   - If multiple consecutive slides together explain one larger concept, COMBINE them into ONE coherent semantic knowledge unit!
    - Record ALL source slide numbers in the "sourceSlides" array (e.g. [10, 11, 12, 13, 14]).
 
 4b. IGNORE OCR / BINARY GARBAGE:
@@ -1538,8 +1256,8 @@ CRITICAL ARCHITECTURE RULES (MEANING-BASED CHUNKING):
   ],
   "chunks": [
     {
-      "concept": "Precise Concept Name (e.g. Supervised Learning)",
-      "topic": "Parent Topic Name (e.g. Machine Learning Paradigms)",
+      "concept": "Precise name of the concept, from the material",
+      "topic": "Name of the topic it belongs to",
       "subtopic": "Subtopic Name if applicable",
       "module": "Parent Module Name",
       "chunkType": "concept",
@@ -1552,7 +1270,7 @@ CRITICAL ARCHITECTURE RULES (MEANING-BASED CHUNKING):
       "sourcePage": 1,
       "sourceSlides": [1, 2],
       "sourceSection": "Section title",
-      "chunkText": "### 📌 Concept: Supervised Learning\\n**Topic:** Machine Learning Paradigms\\n\\n**Definition & Explanation:**\\nSupervised learning is...\\n\\n**How It Works:**\\n...\\n\\n**Practical Example:**\\n...\\n\\n**Key Takeaways:**\\n- Point 1\\n- Point 2\\n\\n*(Source: Slides 1, 2 / Section 1)*"
+      "chunkText": "### 📌 Concept: <concept>\\n**Topic:** <topic>\\n\\n**Definition & Explanation:**\\n...\\n\\n**How It Works:**\\n...\\n\\n**Practical Example:**\\n...\\n\\n**Key Takeaways:**\\n- Point 1\\n- Point 2\\n\\n*(Source: Slides 1, 2 / Section 1)*"
     }
   ]
 }`;
@@ -1981,285 +1699,20 @@ CRITICAL ARCHITECTURE RULES (MEANING-BASED CHUNKING):
     return generatedChunks;
   }
 
-  /**
-   * Generates a dynamic, content-driven Course curriculum from the local LLM.
-   * Never uses OCR/binary garbage strings as lesson titles.
-   */
-  async generateCourse(fileName, fullText, docMetadata = {}, options = {}) {
-    const { fileType = 'document', slides = [], pages = [] } = docMetadata;
-    const isPpt = fileType === 'pptx' || fileType === 'ppt' || slides.length > 0;
-    const sampled = this._sampleSlides(slides, 60);
-
-    let textSlice = '';
-    if (isPpt && sampled.length > 0) {
-      textSlice = this._compactSlideSummaries(sampled, 4000);
-      if (slides.length > sampled.length) {
-        textSlice = `This deck has ${slides.length} slides. Summaries below are evenly sampled.\n\n${textSlice}`;
-      }
-    } else if (pages.length > 0) {
-      textSlice = pages.map(p => `[PAGE ${p.page_number}${p.title && !isGarbageTitle(p.title) ? `: ${p.title}` : ''}]\n${String(p.text || '').slice(0, 300)}`).join('\n\n').slice(0, 4000);
-    } else {
-      textSlice = String(fullText || '').slice(0, 4000);
-    }
-
-    const systemPrompt = `You are SkillBridge's curriculum architect. Build a concise, high-quality training curriculum from the slide/page summaries.
-
-HARD RULES:
-- CRITICAL: Every lesson title MUST be a meaningful, clear, professional educational topic in plain language (e.g. "Personal Protective Equipment", "Vehicle Inspection Protocol", "Emergency Action Plans").
-- NEVER output OCR noise, random characters, unclosed brackets, single-letter runs, or image tags as titles (STRICTLY FORBIDDEN: e.g. "aOJCyy }", "rEK]mEi 5", "horizon only", "YXadc/f O").
-- Ignore OCR noise, symbols, and binary fragments completely.
-- Keep output concise and fast. Group related slides into 4-8 structured lessons (2-5 slides per lesson).
-- Each lesson MUST include sourceSlides: array of integer slide numbers covered.
-- Include 2-3 concise multiple-choice quiz questions to test core concepts.
-
-Return ONLY valid JSON (no markdown fences, no commentary):
-{
-  "title": "Specific Course Title",
-  "description": "2-sentence overview",
-  "learning": ["skill 1", "skill 2", "skill 3"],
-  "includes": ["Interactive ARIA AI Avatar Tutoring", "Content-driven curriculum", "Voice Q&A", "Assessment & certificate"],
-  "curriculum": [{ "title": "Module title", "lessons": 2, "duration": "5m", "locked": false }],
-  "lessons": [{
-    "id": 1,
-    "chapterTitle": "Module title",
-    "moduleTitle": "Module title",
-    "title": "Clear lesson title",
-    "duration": "02:30",
-    "status": "active",
-    "sourceSlides": [1, 2]
-  }],
-  "quiz": [{ "question": "Key concept question?", "options": ["Option A", "Option B", "Option C", "Option D"], "answerIndex": 0, "explanation": "Brief reason." }]
-}`;
-
-    const userPrompt = `Document Filename: ${fileName}
-Slide/page count: ${slides.length || pages.length || 0}
-
-Document Content:
-${textSlice}`;
-
-    try {
-      const timeoutMs = options.timeoutMs || 180000;
-      const aiResponse = await this._callLLM(systemPrompt, userPrompt, true, [], { timeoutMs });
-      const parsed = this._parseJsonObject(aiResponse);
-      if (!parsed || !Array.isArray(parsed.lessons) || parsed.lessons.length === 0) {
-        throw new Error('Incomplete structure from AI response.');
-      }
-      const course = this._sanitizeGeneratedCourse(parsed, slides, fileName);
-      return this._attachLessonMedia(course, slides, pages);
-    } catch (e) {
-      console.warn('generateCourse LLM pass failed or timed out:', e.message);
-      console.warn('Fast fallback triggered for generateCourse: structuring real slides into curriculum');
-      const fallback = this._groupSlidesIntoLessons(slides, fileName);
-      return this._attachLessonMedia(fallback, slides, pages);
-    }
-  }
-
-  _attachLessonMedia(course, slides = [], pages = []) {
-    const slideImageMap = new Map();
-    for (const s of slides || []) {
-      if (s.slideNumber && Array.isArray(s.images) && s.images.length > 0) {
-        slideImageMap.set(s.slideNumber, s.images);
-      }
-    }
-
-    course.lessons = (course.lessons || []).map((l, idx) => {
-      let matchedSlides = Array.isArray(l.sourceSlides)
-        ? l.sourceSlides.map(n => Number(n)).filter(n => Number.isFinite(n) && n > 0)
-        : [];
-      if (matchedSlides.length === 0 && slides.length > 0) {
-        matchedSlides = [Math.min(slides.length, idx + 1)];
-      }
-
-      const visuals = matchedSlides.flatMap(sn => slideImageMap.get(sn) || []).map(img => ({
-        id: img.id,
-        dataUrl: img.dataUrl,
-        fileName: img.fileName,
-        mimetype: img.mimetype,
-        sourceSlide: img.slideNumber || img.sourceSlide,
-        name: img.name,
-        descr: img.descr,
-        purpose: img.descr || img.name || `Visual illustration for ${l.title}`,
-        triggerKeywords: [
-          ...String(l.title || '').toLowerCase().split(/[\s\-:,]+/).filter(w => w.length > 3),
-          ...(img.descr || img.name || '').toLowerCase().split(/[\s\-:,]+/).filter(w => w.length > 3)
-        ],
-        displayWhen: `while explaining ${l.title}`
-      }));
-
-      const matchedSlideObjs = matchedSlides.map(sn => slides.find(s => s.slideNumber === sn)).filter(Boolean);
-      const primarySlide = matchedSlideObjs[0] || slides[idx] || null;
-      const primaryPage = Array.isArray(pages) ? (pages[idx] || pages.find(p => p.page_number === idx + 1)) : null;
-
-      const slideData = primarySlide ? {
-        slideNumber: primarySlide.slideNumber,
-        title: isGarbageTitle(primarySlide.title) ? l.title : (primarySlide.title || l.title),
-        headings: primarySlide.headings || [],
-        bulletPoints: primarySlide.bulletPoints || [],
-        paragraphs: primarySlide.paragraphs || [],
-        tables: primarySlide.tables || [],
-        speakerNotes: primarySlide.speakerNotes || '',
-        fullText: primarySlide.fullText || '',
-        images: visuals
-      } : (primaryPage ? {
-        slideNumber: primaryPage.page_number || idx + 1,
-        title: primaryPage.title || l.title,
-        headings: [],
-        bulletPoints: primaryPage.bulletPoints || [],
-        paragraphs: primaryPage.text ? [primaryPage.text] : [],
-        tables: [],
-        speakerNotes: '',
-        fullText: primaryPage.text || '',
-        images: visuals
-      } : null);
-
-      return {
-        ...l,
-        id: idx + 1,
-        sourceSlides: matchedSlides,
-        visuals,
-        slideData,
-        chunkData: primaryPage ? {
-          chunkIndex: idx + 1,
-          title: primaryPage.title || l.title,
-          text: primaryPage.text || '',
-          bulletPoints: primaryPage.bulletPoints || []
-        } : null,
-        status: idx === 0 ? 'active' : (l.status === 'done' ? 'done' : 'locked'),
-        duration: l.duration || this._lessonDuration(idx)
-      };
+  /** Quiz for one lesson, written by the model from the lesson's own text (services/lessonQuiz.js). */
+  async generateLessonQuiz(courseTitle, lessonTitle, source, language = 'English', options = {}) {
+    return writeLessonQuiz({
+      courseTitle,
+      lessonTitle,
+      source: String(source || '').slice(0, aiConfig.quiz.sourceChars),
+      language,
+      minQuestions: aiConfig.quiz.minQuestions,
+      maxQuestions: aiConfig.quiz.maxQuestions,
+      ask: async (system, user) => this._parseJsonObject(await this._callLLM(system, user, true, [], options)),
     });
-
-    return course;
   }
 
-  async generateLessonQuiz(courseTitle, lessonTitle, contextText, language = 'English', options = {}) {
-    const systemPrompt = `You are ARIA, the expert AI Tutor for SkillBridge.
-Generate an interactive multiple-choice assessment quiz for the specific lesson: "${lessonTitle}" in course: "${courseTitle}".
-Target Language: ${language}.
-
-CRITICAL QUIZ GENERATION RULES:
-1. Target Language: All questions, answer options, and explanations MUST be written fluently in ${language} only (e.g. if Tamil (தமிழ்), Chinese (中文), Malay (Bahasa Melayu), Bangla (বাংলা), Telugu (తెలుగు), or English). Do not mix languages.
-2. Generate EXACTLY 5 multiple-choice questions derived STRICTLY from the provided document context for this specific lesson/chapter.
-3. Questions MUST test understanding of concepts in this chapter only.
-4. Randomly vary the position of the correct answer across questions so answerIndex is distributed among 0, 1, 2, and 3 (Options A, B, C, D) instead of always choosing Option 0.
-5. Output MUST be raw JSON matching this structure exactly, with no markdown wrapping:
-{
-  "quiz": [
-    {
-      "question": "A clear multiple-choice question testing content in this chapter?",
-      "options": ["Option A", "Option B", "Option C", "Option D"],
-      "answerIndex": 1,
-      "explanation": "Concise explanation explaining why the correct option is right based on this chapter."
-    }
-  ]
-}`;
-
-    const userPrompt = `Document context for lesson "${lessonTitle}":\n${contextText}\n\nTarget Language: ${language}`;
-
-    try {
-      const aiResponse = await this._callLLM(systemPrompt, userPrompt, true, [], options);
-      const parsed = this._parseJsonObject(aiResponse);
-      if (parsed.quiz && Array.isArray(parsed.quiz) && parsed.quiz.length > 0) {
-        return parsed.quiz;
-      }
-      throw new Error('Invalid quiz JSON output.');
-    } catch (e) {
-      console.warn('Fallback triggered for generateLessonQuiz:', e.message);
-      return [
-        {
-          question: `What is the primary objective of "${lessonTitle}"?`,
-          options: [
-            'To ignore core safety procedures and guidelines',
-            `To master essential operational standards and safety protocols for ${lessonTitle}`,
-            'To bypass equipment inspections and checklists',
-            'None of the above'
-          ],
-          answerIndex: 1,
-          explanation: `Mastering operational standards and safety protocols ensures compliance and risk mitigation for ${lessonTitle}.`
-        },
-        {
-          question: `How are safety requirements for "${lessonTitle}" verified in practice?`,
-          options: [
-            'By skipping validation checks completely',
-            'By operating damaged equipment without reporting',
-            'By following structured inspection checklists and verifying equipment condition',
-            'By guessing operational limits'
-          ],
-          answerIndex: 2,
-          explanation: 'Structured inspection checklists and condition verification ensure equipment reliability and prevent accidents.'
-        },
-        {
-          question: `What is a crucial rule emphasized in "${lessonTitle}"?`,
-          options: [
-            'Strict adherence to mandatory safety protocols and manufacturer limits',
-            'Disabling warning signals and safety alarms',
-            'Leaving unstable loads unsecured',
-            'Operating in unauthorized zones'
-          ],
-          answerIndex: 0,
-          explanation: 'Strict adherence to safety protocols and limits protects personnel and prevents severe operational failures.'
-        },
-        {
-          question: `Which action should be taken if a hazard or non-compliance is identified in "${lessonTitle}"?`,
-          options: [
-            'Ignore the condition and proceed as usual',
-            'Immediately stop, report the hazard, and follow consequence management protocols',
-            'Cover up the issue without documenting',
-            'Continue operating at higher speeds'
-          ],
-          answerIndex: 1,
-          explanation: 'Prompt reporting and corrective actions prevent hazardous conditions from escalating into severe incidents.'
-        },
-        {
-          question: `What is the key takeaway from completing "${lessonTitle}"?`,
-          options: [
-            'Bypassing PPE requirements in hazardous zones',
-            'Eliminating pre-operation checks to save time',
-            'Operating without maintaining proper clearances',
-            'Executing operations safely with complete adherence to verified training standards'
-          ],
-          answerIndex: 3,
-          explanation: `Executing operations safely with strict adherence to standards is the primary goal of ${lessonTitle}.`
-        }
-      ];
-    }
-  }
-
-  /**
-   * Synthesizes an in-depth conceptual lecture of a lesson using RAG in the user's preferred language.
-   * Grounded strictly in the retrieved text chunks and designed to provide thorough, extended course-play content.
-   */
-  async explainLesson(courseTitle, lessonTitle, contextText, language = 'English') {
-    const cleanContext = (contextText || '').slice(0, 1500);
-    const systemPrompt = `You are ARIA, the passionate, experienced Master Teacher delivering an interactive classroom lesson for SkillBridge.
-Course: "${courseTitle}", Lesson: "${lessonTitle}", Language: ${language}.
-
-PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
-1. Explain concepts deeply and intuitively instead of reciting bullet points or reading slides word-for-word.
-2. Deliver your entire explanation in natural, articulate, classroom-ready ${language}.
-3. Structure into 4 clear chalkboard sections (approximately 120-160 words total):
-   - ### 💡 Overview (Hook the student, introduce the topic, and explain why it matters in practical workplace operations)
-   - #### 🎯 Key Protocols (Step-by-step practical procedures explained in meaningful, connected sentences)
-   - #### ⚠️ Safety Rules (Critical hazards, precautions, PPE requirements, and common operational pitfalls)
-   - #### 📌 Takeaways (Core actionable summary rules to remember on the job)
-4. Speak in a warm, encouraging, authoritative human teacher voice.
-5. Provide concrete real-world context and workplace safety standards (such as PPE, SOP, LOTO, and ISO standards).
-6. NEVER recite raw OCR artifacts, file paths, placeholder tags, or bullet dashes.`;
-
-    const userPrompt = `Course Context:\n${cleanContext}\n\nExplain lesson "${lessonTitle}" in ${language} (4 concise sections):`;
-
-    try {
-      return await this._callLLM(systemPrompt, userPrompt, false);
-    } catch (e) {
-      console.warn('Fallback triggered for explainLesson:', e.message);
-      return this._getMockExplanation(lessonTitle, language);
-    }
-  }
-
-  /**
-   * Fallback: Generates a structured dynamic course mockup using actual extracted topics from the document/presentation
-   * NEVER uses hardcoded default generic topics or forced 5 modules.
-   */
+  /** The document's text cut at its own headings, in order. */
   _extractOrderedTopicSections(pages = [], text = '', fileName = 'Course') {
     const cleanName = cleanFileStem(fileName);
     const sourcePages = Array.isArray(pages) && pages.length > 0
@@ -2297,13 +1750,10 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
         if (heading) {
           const isUnit = /^(?:unit|chapter|module|section)\s+\d+/i.test(heading);
           const isNumberedGroup = /^\d+\.\s+/.test(heading);
-          const isMajorPlatformGroup = /^(?:Types of Online AI Platforms|Online Platform|Google AutoML|H2O\.ai|Teachable Machine|Orange Data Mining|KNIME|Weka|RapidMiner|Edge AI)$/i.test(heading);
           if (isUnit) {
             currentModuleTitle = heading;
           } else if (isNumberedGroup) {
             currentModuleTitle = heading.replace(/^\d+\.\s+/, '').trim();
-          } else if (isMajorPlatformGroup) {
-            currentModuleTitle = heading.replace(/’s$/i, 's');
           }
 
           const currentBodyLen = current.lines.join(' ').length;
@@ -2344,7 +1794,8 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
     return sections;
   }
 
-  _getMockCourse(fileName, text, docMetadata = {}) {
+  /** Course outline from the document's own headings, used when no lesson plan could be made. */
+  courseFromHeadings(fileName, text, docMetadata = {}) {
     const { slides = [], pages = [] } = docMetadata;
     if (slides && slides.length > 0) {
       return this._groupSlidesIntoLessons(slides, fileName);
@@ -2482,7 +1933,7 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
         chapterTitle: formattedTitle,
         moduleId: 1,
         moduleTitle: formattedTitle,
-        title: `${formattedTitle} Core Training`,
+        title: formattedTitle,
         sourceSlides: [1],
         visuals: slideVisuals,
         duration: '02:30',
@@ -2491,7 +1942,7 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
       modules.push({
         id: 'mod_1',
         title: formattedTitle,
-        lessons: [{ id: 1, title: `${formattedTitle} Core Training`, duration: '02:30' }],
+        lessons: [{ id: 1, title: formattedTitle, duration: '02:30' }],
         duration: '3m',
         locked: false
       });
@@ -2503,9 +1954,9 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
       : `Structured course covering ${formattedTitle}.`;
 
     return {
-      title: modTitles[0] && modTitles[0].length >= 8 ? modTitles[0] : `${formattedTitle} Training Program`,
+      title: modTitles[0] && modTitles[0].length >= 8 ? modTitles[0] : formattedTitle,
       description: contentDesc,
-      learning: modules.slice(0, 8).map(m => `Understand and apply: ${m.title}`),
+      learning: modules.slice(0, 8).map(m => m.title),
       includes: [
         'Interactive ARIA AI Avatar Tutoring',
         `${flatLessons.length} in-depth training lessons`,
@@ -2514,144 +1965,8 @@ PROFESSIONAL CLASSROOM TEACHING PRINCIPLES:
       ],
       curriculum: modules,
       lessons: flatLessons,
-      quiz: [
-        {
-          question: `What is the primary focus of "${flatLessons[0]?.title || formattedTitle}"?`,
-          options: [
-            `To master essential procedures and safety standards for ${flatLessons[0]?.title || formattedTitle}`,
-            'To bypass operational checklists',
-            'To ignore equipment safety guidelines',
-            'None of the above'
-          ],
-          answerIndex: 0,
-          explanation: `Mastering procedures and safety standards is essential for ${flatLessons[0]?.title || formattedTitle}.`
-        }
-      ]
+      quiz: []
     };
-  }
-
-  /**
-   * Fallback: Generates explanation when LLM is offline
-   */
-  _getMockExplanation(lessonTitle, language = 'English') {
-    const l = String(language).toLowerCase();
-    if (l === 'zh' || l.includes('chinese') || l.includes('中文')) {
-      return `### 💡 核心概念与概述
-本课重点讲解 **${lessonTitle}** 的关键基础与应用原理。
-
-#### 🎯 核心原则
-- 掌握 ${lessonTitle} 的基本工作机制与核心逻辑。
-- 在实际项目中遵循最佳实践与规范设计。
-- 确保系统组件之间的数据流与交互清晰可靠。
-
-#### 🌐 现实生活类比
-想象一下制作一套积木系统，每个模块（Component）各司其职，组合起来构建完整的应用体系。
-
-#### 📌 关键要点
-- 理解概念结构比死记硬背更重要。
-- 始终通过实际代码练习巩固所学知识。
-
-#### ⚡ 实践思考
-尝试用自己的话概括 ${lessonTitle} 的核心用途。`;
-    }
-
-    if (l === 'ms' || l.includes('malay') || l.includes('melayu')) {
-      return `### 💡 Gambaran Keseluruhan & Idea Teras
-Pelajaran ini memberi tumpuan kepada konsep asas dan aplikasi praktikal **${lessonTitle}**.
-
-#### 🎯 Prinsip Utama
-- Memahami mekanisme operasi dan logik utama ${lessonTitle}.
-- Menggunakan amalan terbaik dalam mereka bentuk struktur aplikasi.
-- Memastikan aliran data dan komponen berfungsi secara optimum.
-
-#### 🌐 Analogi Dunia Nyata
-Bayangkan sebuah orkestra muzik di mana setiap instrumen mempunyai fungsi tersendiri untuk menghasilkan melodi yang harmoni.
-
-#### 📌 Pengambilan Penting
-- Pembelajaran konsep adalah lebih berkesan daripada menghafal fakta semata-mata.
-- Uji pemahaman anda dengan latihan amali secara konsisten.
-
-#### ⚡ Refleksi Latihan
-Bolehkah anda menerangkan fungsi utama ${lessonTitle} dalam satu ayat mudah?`;
-    }
-
-    if (l === 'ta' || l.includes('tamil') || l.includes('தமிழ்')) {
-      return `### 💡 மேலோட்டம் மற்றும் அடிப்படைக் கருத்து
-இந்த பாடம் **${lessonTitle}** பற்றிய முக்கியமான அடிப்படைகள் மற்றும் நடைமுறை பயன்பாடுகளை விளக்குகிறது.
-
-#### 🎯 முக்கிய கோட்பாடுகள்
-- ${lessonTitle} இன் செயல்பாட்டு முறை மற்றும் மைய தர்க்கத்தை புரிந்து கொள்ளுதல்.
-- திட்டங்களில் சிறந்த நடைமுறைகள் மற்றும் தரநிலைகளைப் பின்பற்றுதல்.
-- கணினி பாகங்களுக்கு இடையேயான தொடர்புகளை சீராக நிர்வகித்தல்.
-
-#### 🌐 நிஜ உலக உதாரணம்
-ஒரு பெரிய கட்டடத்தை உருவாக்கும் போது அடித்தள செங்கற்கள் எவ்வாறு வலிமை சேர்க்கிறதோ, அதே போல இந்த கருத்துக்கள் பயன்பாட்டுக்கு வலு சேர்க்கின்றன.
-
-#### 📌 நினைவில் கொள்ள வேண்டியவை
-- வெறும் மனப்பாடம் செய்வதை விட அடிப்படைக் கருத்துக்களைப் புரிந்து கொள்வது சிறந்தது.
-- தொடர்ந்து பயிற்சி செய்வதன் மூலம் அறிவை உறுதிப்படுத்துங்கள்.
-
-#### ⚡ சிந்தனைக்கான கேள்வி
-${lessonTitle} இன் முக்கிய பயனை உங்கள் சொந்த வார்த்தைகளில் விவரிக்க முடியுமா?`;
-    }
-
-    if (l === 'bn' || l.includes('bangla') || l.includes('bengali') || l.includes('বাংলা')) {
-      return `### 💡 সংক্ষিপ্ত বিবরণ এবং মূল ধারণা
-এই পাঠটি **${lessonTitle}** এর মৌলিক ধারণা এবং বাস্তব প্রয়োগ সম্পর্কে বিস্তারিত আলোচনা করে।
-
-#### 🎯 মূল নীতিসমূহ
-- ${lessonTitle} এর অন্তর্নিহিত কর্মপদ্ধতি ও লজিক আয়ত্ত করা।
-- সিস্টেম ডিজাইনে সঠিক নিয়ম ও সর্বোত্তম অনুশীলন অনুসরণ করা।
-- উপাদানের মধ্যে ডেটা প্রবাহ ও কাঠামোগত সম্পর্ক বজায় রাখা।
-
-#### 🌐 বাস্তব জীবনের উপমা
-যেমন একটি ভবনের প্রতিটি ইট মিলে একটি মজবুত কাঠামো তৈরি করে, তেমনি এই ধারণাগুলি অ্যাপ্লিকেশনের ভিত্তি তৈরি করে।
-
-#### 📌 মূল শিক্ষণীয় বিষয়
-- মুখস্থ করার চেয়ে ধারণাগত বোঝাপড়া অনেক বেশি কার্যকর।
-- নিয়মিত অনুশীলনের মাধ্যমে দক্ষতা বৃদ্ধি করুন।
-
-#### ⚡ অনুশীলনের প্রশ্ন
-আপনি কি ${lessonTitle} এর প্রধান কাজটি সহজ কথায় ব্যাখ্যা করতে পারেন?`;
-    }
-
-    if (l === 'te' || l.includes('telugu') || l.includes('తెలుగు')) {
-      return `### 💡 సంక్షిప్త వివరణ మరియు ముఖ్య భావన
-ఈ పాఠం **${lessonTitle}** యొక్క ప్రాథమిక సూత్రాలు మరియు ఆచరణాత్మక అనువర్తనాల గురించి వివరంగా చర్చిస్తుంది.
-
-#### 🎯 ముఖ్య సూత్రాలు
-- ${lessonTitle} యొక్క అంతర్లీన కార్యాచరణ మరియు లాజిక్ అర్థం చేసుకోవడం.
-- సిస్టమ్ డిజైన్‌లో సరైన ప్రమాణాలు మరియు ఉత్తమ పద్ధతులను పాటించడం.
-- విభిన్న భాగాల మధ్య సమన్వయం మరియు నియంత్రణను నిర్వహించడం.
-
-#### 🌐 వాస్తవ ప్రపంచ ఉదాహరణ
-ఒక పటిష్టమైన భవనానికి బలమైన పునాది ఎంత అవసరమో, అలాగే ఈ భావనలు మన అప్లికేషన్‌కు దృఢమైన ఆధారాన్ని అందిస్తాయి.
-
-#### 📌 ముఖ్యమైన అంశాలు
-- బట్టీ పట్టడం కంటే ప్రాథమిక భావనలను గ్రహించడం ఎంతో ఉత్తమం.
-- నిరంతర సాధన ద్వారా నైపుణ్యాన్ని మెరుగుపరుచుకోండి.
-
-#### ⚡ ఆలోచించవలసిన ప్రశ్న
-${lessonTitle} యొక్క ప్రధాన లక్ష్యాన్ని మీ స్వంత మాటల్లో వివరించగలరా?`;
-    }
-
-    return `### 💡 Overview & Core Idea
-This lesson focuses on the foundational principles and practical applications of **${lessonTitle}**.
-
-#### 🎯 Key Principles
-- Understand the underlying mechanics and core logic of ${lessonTitle}.
-- Apply standard architectural best practices when implementing solutions.
-- Ensure modular separation and predictable component behavior.
-
-#### 🌐 Real-World Analogy
-Think of building a modular structure where each component has a dedicated responsibility, working together seamlessly.
-
-#### 📌 Summary Takeaways
-- Conceptual understanding is far more durable than rote memorization.
-- Focus on practical implementation patterns and verified code flows.
-
-#### ⚡ Practice Reflection
-*How would you summarize the primary purpose of ${lessonTitle} in a single sentence?*`;
   }
 }
 

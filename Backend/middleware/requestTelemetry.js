@@ -7,6 +7,9 @@
  *   or times out, preventing Nginx 110 upstream timeout cascades.
  */
 
+/** The address without a login token: video, speech and photo links carry one. */
+const loggedUrl = (req) => (req.originalUrl || req.path).replace(/([?&]token=)[^&]*/g, '$1***');
+
 export function requestTelemetryMiddleware(req, res, next) {
   const start = Date.now();
   const abortController = new AbortController();
@@ -29,7 +32,7 @@ export function requestTelemetryMiddleware(req, res, next) {
     if (req.originalUrl.startsWith('/api') || req.path.startsWith('/api')) {
       const tag = isSlow ? ' [API:SLOW]' : '';
       const logFn = isSlow ? console.warn : console.log;
-      logFn(`[API:PERF] ${req.method} ${req.originalUrl || req.path} -> ${status} (${duration}ms)${tag}`);
+      logFn(`[API:PERF] ${req.method} ${loggedUrl(req)} -> ${status} (${duration}ms)${tag}`);
     }
   });
 
@@ -47,7 +50,7 @@ export function createRouteTimeout(timeoutMs = 30000, fallbackMessage = 'The req
         req.abortController.abort(new Error(`Route processing exceeded ${timeoutMs}ms limit.`));
       }
       if (!res.headersSent && !res.writableEnded) {
-        console.warn(`[API:TIMEOUT] Route ${req.method} ${req.originalUrl || req.path} reached ${timeoutMs}ms safety limit.`);
+        console.warn(`[API:TIMEOUT] Route ${req.method} ${loggedUrl(req)} reached ${timeoutMs}ms safety limit.`);
         res.status(504).json({
           error: fallbackMessage,
           timeout: true,

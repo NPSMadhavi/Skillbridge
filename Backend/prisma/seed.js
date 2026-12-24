@@ -7,7 +7,8 @@ const prisma = new PrismaClient();
 
 async function main() {
   const adminEmail = (process.env.ADMIN_EMAIL || 'admin@skillbridge.com').toLowerCase().trim();
-  const adminPassword = process.env.ADMIN_PASSWORD || 'ChangeThisAdminPassword123!';
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminPassword) throw new Error('Set ADMIN_PASSWORD in .env first.');
 
   // Check if admin already exists
   const existingAdmin = await prisma.admin.findUnique({

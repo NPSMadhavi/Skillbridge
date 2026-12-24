@@ -25,7 +25,7 @@ import prisma from './config/prisma.js';
 import masterPrisma from './config/masterPrisma.js';
 import { tenantService } from './services/tenantService.js';
 import { ensureMasterDatabase } from './services/masterDatabaseService.js';
-import { runDailyBackup } from './scripts/daily_backup.js';
+import { runDailyBackup, isBackupDue } from './scripts/daily_backup.js';
 import { runStartupDiagnostics } from './services/diagnosticService.js';
 import aiConfig, { getAiConfigWarnings } from './config/aiConfig.js';
 import { requestTelemetryMiddleware } from './middleware/requestTelemetry.js';
@@ -205,15 +205,15 @@ app.use(cors((req, callback) => {
 }));
 app.options('*', cors());
 
-// Parse JSON request bodies (supports large multi-slide documents)
-app.use(express.json({ limit: '100mb' }));
-app.use(express.urlencoded({ limit: '100mb', extended: true }));
-
 // Structured API response-time telemetry and cancellation handling
 app.use(requestTelemetryMiddleware);
 
-// General DoS and endpoint scraping protection
+// General DoS and endpoint scraping protection. Before the body is read, so refused requests cost nothing.
 app.use('/api/', generalApiLimiter);
+
+// JSON carries a course outline or a few camera pictures at most; documents are uploaded as files.
+app.use(express.json({ limit: '20mb' }));
+app.use(express.urlencoded({ limit: '20mb', extended: true }));
 
 // ============================================================
 // DATABASE CONNECTION TEST
@@ -353,10 +353,11 @@ app.use((err, req, res, next) => {
     console.error(err.stack);
   }
 
-  const statusCode = err.status || err.statusCode || 500;
+  const tooLarge = err.code === 'LIMIT_FILE_SIZE' || err.type === 'entity.too.large';
+  const statusCode = tooLarge ? 413 : (err.status || err.statusCode || 500);
   res.status(statusCode).json({
     error: IS_PROD
-      ? (statusCode === 500 ? 'An unexpected server error occurred.' : (err.message || 'Error processing request.'))
+      ? (tooLarge ? 'This file is too large.' : statusCode === 500 ? 'An unexpected server error occurred.' : (err.message || 'Error processing request.'))
       : (err.message || 'An unhandled server error occurred.')
   });
 });
@@ -383,13 +384,13 @@ const server = app.listen(PORT, async () => {
   }, aiConfig.video.resumeDelayMs);
   if (typeof resumeTimer.unref === 'function') resumeTimer.unref();
 
-  // Schedule automated daily database backup (every 24 hours)
-  const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
-  const backupTimer = setInterval(() => {
-    console.log('[Scheduler] Executing scheduled daily database backup...');
-    runDailyBackup().catch((err) => console.error('[Scheduler] Automated backup error:', err.message));
-  }, BACKUP_INTERVAL_MS);
-  if (typeof backupTimer.unref === 'function') {
+  // Daily backup, on the live server only. What is due is read from the backup folder, not from
+  // this process's age: Passenger restarts the app often and may run several copies of it.
+  if (IS_PROD) {
+    const backupTimer = setInterval(() => {
+      if (!isBackupDue()) return;
+      runDailyBackup().catch((err) => console.error('[Scheduler] Automated backup error:', err.message));
+    }, 60 * 1000 + Math.floor(Math.random() * 60 * 1000)); // random: two copies must not start together
     backupTimer.unref();
   }
 });

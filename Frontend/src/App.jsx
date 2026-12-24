@@ -19,7 +19,6 @@ import Login from './pages/Login'
 import MyCertificates from './pages/MyCertificates'
 import SuperAdminLogin from './pages/superAdmin/SuperAdminLogin'
 import SuperAdminDashboard from './pages/superAdmin/SuperAdminDashboard'
-import { courses as defaultCourses } from './data/courses'
 import { api, clearCourseClientCache } from './services/api'
 import { clearStoredLanguage, hasStoredLanguage } from './utils/language'
 import { cleanUnsupportedWords } from './utils/textCleaner'
@@ -103,8 +102,6 @@ const mapRagCourse = (dbCourse) => {
     instructor: 'ARIA AI Tutor',
     category: 'AI Custom Courses',
     level: 'Adaptive',
-    rating: 5.0,
-    reviewCount: 'Dynamic',
     students: 'Published',
     duration: 'Self-Paced',
     modules: curriculumData.curriculum?.length || Math.ceil(lessons.length / 4) || 1,
@@ -112,7 +109,6 @@ const mapRagCourse = (dbCourse) => {
     free: true,
     badge: 'AI Course',
     badgeTone: 'orange',
-    tags: ['AI-POWERED'],
     image: 'linear-gradient(135deg, #1e3a8a 0%, #3b82f6 50%, #60a5fa 100%)',
     description: cleanUnsupportedWords(dbCourse.description || curriculumData.description || 'AI custom course generated from document.'),
     fileName: dbCourse.fileName,
@@ -126,8 +122,7 @@ const mapRagCourse = (dbCourse) => {
     includes: curriculumData.includes || [],
     curriculum: Array.isArray(curriculumData.curriculum) ? curriculumData.curriculum : [],
     curriculumData,
-    lessons,
-    quiz: curriculumData.quiz || []
+    lessons
   };
 };
 
@@ -174,7 +169,7 @@ const StudentShell = ({ children, searchQuery, setSearchQuery }) => {
   }
 
   return (
-    <div className="h-screen max-h-screen flex flex-col bg-[#f8fafc] overflow-hidden">
+    <div className="h-screen max-h-screen flex flex-col bg-ink overflow-hidden">
       <Header
         onLogoClick={() => navigate('/')}
         onLogout={() => {
@@ -187,7 +182,7 @@ const StudentShell = ({ children, searchQuery, setSearchQuery }) => {
         setSearchQuery={setSearchQuery}
         showSearch={true}
       />
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
         {children}
       </div>
     </div>
@@ -249,7 +244,7 @@ const CoursePlayerRoute = () => {
 
   if (loading && !course) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col overflow-hidden animate-pulse">
+      <div className="min-h-screen bg-ink flex flex-col overflow-hidden animate-pulse">
         <div className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between">
           <div className="h-4 w-20 bg-slate-200 rounded" />
           <div className="h-4 w-48 bg-slate-200 rounded" />
@@ -276,20 +271,17 @@ const CoursePlayerRoute = () => {
 
   if (accessError || !course) {
     return (
-      <div className="min-h-svh bg-[#0b0e14] flex flex-col items-center justify-center text-white p-6 text-center">
-        <div className="h-14 w-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 grid place-items-center text-2xl mb-4">
-          🔒
-        </div>
-        <h2 className="font-display text-xl font-bold text-white mb-2">
-          Course Access Restricted
+      <div className="min-h-svh bg-ink flex flex-col items-center justify-center p-6 text-center">
+        <h2 className="font-display text-xl font-bold text-navy mb-2">
+          Course access restricted
         </h2>
-        <p className="text-sm text-slate-400 max-w-md mb-6 leading-relaxed">
+        <p className="text-sm text-muted max-w-md mb-6 leading-relaxed">
           {accessError || 'You do not have access to play this course. Only courses assigned to your account by an administrator can be accessed.'}
         </p>
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="cursor-pointer rounded-xl bg-orange hover:bg-orange/90 px-6 py-2.5 text-sm font-bold text-white shadow-lg transition border-0"
+          className="cursor-pointer rounded-xl bg-orange hover:bg-orange/90 px-6 py-2.5 text-sm font-bold text-navy shadow-lg transition border-0"
         >
           Return to My Dashboard
         </button>
@@ -324,7 +316,7 @@ const CoursePlayerRoute = () => {
         } catch (e) { }
         navigate('/')
       }}
-      onAssessment={(courseObj, activeLesson, quizQuestions, nextLessonId) => {
+      onAssessment={(courseObj, activeLesson, quiz, nextLessonId) => {
         try {
           if (window._skillbridgeCurrentAudio) {
             window._skillbridgeCurrentAudio.onended = null;
@@ -340,7 +332,7 @@ const CoursePlayerRoute = () => {
           window.speechSynthesis?.cancel?.();
         } catch (e) { }
         navigate(`/assessment/${id}`, {
-          state: { course: courseObj || course, activeLesson, quizQuestions, nextLessonId }
+          state: { course: courseObj || course, activeLesson, quiz, nextLessonId }
         })
       }}
     />
@@ -363,8 +355,9 @@ const AssessmentRoute = () => {
   const [loading, setLoading] = useState(!course)
   const [accessDenied, setAccessDenied] = useState(false)
 
-  const activeLesson = location.state?.activeLesson
-  const quizQuestions = location.state?.quizQuestions
+  // Opened by its link, the assessment is the final one, about the last lesson.
+  const activeLesson = location.state?.activeLesson || course?.lessons?.[course.lessons.length - 1]
+  const quiz = location.state?.quiz
   const nextLessonId = location.state?.nextLessonId
 
   useEffect(() => {
@@ -386,25 +379,24 @@ const AssessmentRoute = () => {
 
   if (loading && !course) {
     return (
-      <div className="min-h-screen bg-[#f4f7fc] flex flex-col items-center justify-center text-slate-800">
-        <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#ff8c21]/20 border-t-[#ff8c21] mb-4" />
-        <p className="text-sm font-semibold text-slate-600">Preparing Assessment Questions...</p>
+      <div className="min-h-screen bg-ink flex flex-col items-center justify-center text-slate-800">
+        <div className="h-10 w-10 animate-spin rounded-full border-4 border-orange/20 border-t-orange mb-4" />
+        <p className="text-sm font-semibold text-slate-600">Preparing assessment questions...</p>
       </div>
     )
   }
 
   if (accessDenied || !course) {
     return (
-      <div className="min-h-screen bg-[#f4f7fc] flex flex-col items-center justify-center text-slate-800 p-6 text-center">
-        <span className="text-3xl mb-3">🔒</span>
-        <h2 className="text-lg font-bold text-slate-900 mb-2">Access Denied</h2>
+      <div className="min-h-screen bg-ink flex flex-col items-center justify-center text-slate-800 p-6 text-center">
+        <h2 className="text-lg font-bold text-slate-900 mb-2">Access denied</h2>
         <p className="text-xs text-slate-500 mb-4">You are not assigned to this course assessment.</p>
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="rounded-xl bg-[#ff8c21] hover:bg-[#e87a15] px-5 py-2.5 text-xs font-bold text-white border-0 cursor-pointer shadow-sm transition"
+          className="rounded-xl bg-orange hover:bg-orange-hot px-5 py-2.5 text-xs font-bold text-navy border-0 cursor-pointer shadow-sm transition"
         >
-          Back to Dashboard
+          Back to my courses
         </button>
       </div>
     )
@@ -415,8 +407,8 @@ const AssessmentRoute = () => {
   return (
     <Assessment
       course={course}
-      lessonTitle={activeLesson?.title}
-      quizQuestions={quizQuestions}
+      lesson={activeLesson}
+      quiz={quiz}
       isFinalAssessment={isFinalAssessment}
       onExit={() => navigate(`/play/${id}`, { state: { course } })}
       onFinishAssessment={() =>
@@ -487,7 +479,6 @@ const HomeRoute = ({ searchQuery }) => {
   return (
     <Home
       searchQuery={searchQuery}
-      onOpenCourse={handleSelectCourse}
       onPlayCourse={handleSelectCourse}
     />
   )

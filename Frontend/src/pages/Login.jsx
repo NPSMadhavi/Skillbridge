@@ -65,6 +65,7 @@ const Login = ({ onSuccess }) => {
   const [mode, setMode] = useState('password')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [finNumber, setFinNumber] = useState('')
   const [companyCode, setCompanyCode] = useState(
     () => localStorage.getItem('skillbridge_tenant') || 'default'
   )
@@ -196,6 +197,10 @@ const Login = ({ onSuccess }) => {
 
   const runFaceId = async () => {
     if (faceState === 'scanning' || faceState === 'success') return
+    if (!finNumber.trim()) {
+      setMessage({ type: 'error', text: 'Enter your FIN number first.' })
+      return
+    }
 
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -204,7 +209,7 @@ const Login = ({ onSuccess }) => {
 
     setFaceState('scanning')
     setScanProgress(12)
-    setFaceCopy('Initializing biometric camera…')
+    setFaceCopy('Starting the camera…')
     setMessage(null)
 
     let stream = null
@@ -256,7 +261,7 @@ const Login = ({ onSuccess }) => {
       }
 
       setScanProgress(50)
-      setFaceCopy('Deep scanning facial landmarks…')
+      setFaceCopy('Checking your face…')
 
       const captureSize = 640
       const frames = []
@@ -287,10 +292,10 @@ const Login = ({ onSuccess }) => {
       }
 
       setScanProgress(92)
-      setFaceCopy('Verifying 128-d biometric signature…')
+      setFaceCopy('Checking your face and FIN number…')
 
       const cleanCode = (companyCode || localStorage.getItem('skillbridge_tenant') || 'default').trim().toLowerCase()
-      const res = await api.studentFaceLogin(frames, cleanCode)
+      const res = await api.studentFaceLogin(frames, finNumber.trim(), cleanCode)
 
       const effectiveTenant = res.tenantCode || res.tenant?.code || res.user?.tenantCode || cleanCode
       const userPayload = JSON.stringify({
@@ -325,19 +330,19 @@ const Login = ({ onSuccess }) => {
   }
 
   return (
-    <main className="relative isolate flex min-h-svh w-full items-center justify-center px-5 py-8 bg-slate-50">
+    <main className="relative isolate flex min-h-svh w-full items-center justify-center px-5 py-8 skillbridge-login">
       <div className="animate-rise-in flex w-full max-w-[390px] flex-col items-center">
-        <header className="mb-6 flex flex-col items-center text-center">
+        <header className="mb-4 flex flex-col items-center text-center">
           <img
             src={logo}
             alt="SkillBridge"
-            className="animate-logo-in h-8.5 w-auto object-contain"
+            className="animate-logo-in h-16 w-auto object-contain"
           />
         </header>
 
         <section className="animate-rise-in-delay w-full rounded-[24px] border border-slate-100 bg-white px-5 py-7 shadow-[0_8px_30px_rgba(15,23,42,0.04)] sm:px-7 sm:py-8">
           <div className="text-center">
-            <h1 className="font-display text-[23px] leading-tight font-bold tracking-tight text-[#0f172a]">
+            <h1 className="font-display text-[23px] leading-tight font-bold tracking-tight text-navy">
               Welcome back
             </h1>
             <p className="mt-1 text-[13px] leading-snug text-slate-500">
@@ -357,7 +362,7 @@ const Login = ({ onSuccess }) => {
               aria-selected={mode === 'password'}
               onClick={() => switchMode('password')}
               className={`flex-1 cursor-pointer rounded-full py-2.5 text-[14px] font-semibold flex items-center justify-center gap-1.5 border-0 transition-all duration-200 ${mode === 'password'
-                ? 'bg-[#0e2246] text-white shadow-sm'
+                ? 'bg-navy text-white'
                 : 'bg-transparent text-slate-500 hover:text-slate-700'
                 }`}
             >
@@ -369,7 +374,7 @@ const Login = ({ onSuccess }) => {
               aria-selected={mode === 'face'}
               onClick={() => switchMode('face')}
               className={`flex-1 cursor-pointer rounded-full py-2.5 text-[14px] font-semibold flex items-center justify-center gap-1.5 border-0 transition-all duration-200 ${mode === 'face'
-                ? 'bg-[#0e2246] text-white shadow-sm'
+                ? 'bg-navy text-white'
                 : 'bg-transparent text-slate-500 hover:text-slate-700'
                 }`}
             >
@@ -400,6 +405,7 @@ const Login = ({ onSuccess }) => {
                     name="email"
                     autoComplete="username"
                     placeholder="Email address"
+                    aria-label="Email address"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className={inputClass}
@@ -416,6 +422,7 @@ const Login = ({ onSuccess }) => {
                     name="password"
                     autoComplete="current-password"
                     placeholder="Password"
+                    aria-label="Password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className={`${inputClass} pr-12`}
@@ -434,9 +441,9 @@ const Login = ({ onSuccess }) => {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border-0 bg-[#f97316] py-3.5 font-display text-[15px] font-semibold text-white shadow-[0_4px_12px_rgba(249,115,22,0.2)] transition hover:brightness-105 active:scale-[0.99] disabled:cursor-wait disabled:opacity-70"
+                  className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border-0 bg-orange py-3.5 font-display text-[15px] font-bold text-navy transition hover:brightness-105 active:scale-[0.99] disabled:cursor-wait disabled:opacity-70"
                 >
-                  {loading ? 'Signing in…' : 'Sign In →'}
+                  {loading ? 'Signing in…' : 'Sign in'}
                 </button>
               </form>
             </div>
@@ -449,9 +456,26 @@ const Login = ({ onSuccess }) => {
                 }`}
             >
               <div className="flex flex-col items-center pt-0.5">
+                <label className="relative mb-5 block w-full">
+                  <span className="pointer-events-none absolute top-1/2 left-[16px] -translate-y-1/2 text-slate-400">
+                    <LockIcon />
+                  </span>
+                  <input
+                    type="text"
+                    name="finNumber"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    placeholder="FIN number"
+                    aria-label="FIN number"
+                    value={finNumber}
+                    disabled={faceState === 'scanning' || faceState === 'success'}
+                    onChange={(e) => setFinNumber(e.target.value)}
+                    className={inputClass}
+                  />
+                </label>
                 {faceState === 'success' ? (
                   <div className="flex h-[128px] w-[128px] items-center justify-center rounded-full border-2 border-emerald-500 bg-emerald-500/10 shadow-[0_8px_30px_rgba(16,185,129,0.12)] animate-bracket-breathe">
-                    <div className="grid h-14 w-14 place-items-center rounded-full border-[2.5px] border-emerald-500 text-emerald-500">
+                    <div className="grid h-14 w-14 place-items-center rounded-full border-[2.5px] border-emerald-500 text-ok">
                       <svg className="h-7 w-7 stroke-current" fill="none" viewBox="0 0 24 24" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
@@ -467,7 +491,7 @@ const Login = ({ onSuccess }) => {
                         cy="100"
                         r="95"
                         fill="none"
-                        stroke="#f97316"
+                        stroke="var(--color-orange)"
                         strokeWidth="4.5"
                         strokeLinecap="round"
                         strokeDasharray={2 * Math.PI * 95}
@@ -499,11 +523,11 @@ const Login = ({ onSuccess }) => {
                     onClick={runFaceId}
                     className={`relative grid h-[112px] w-[112px] place-items-center rounded-full border-[1.5px] bg-white transition-all duration-200 overflow-hidden cursor-pointer ${faceState === 'error'
                       ? 'border-rose-400 ring-4 ring-rose-500/10 hover:scale-[1.02]'
-                      : 'border-[#556987] hover:border-[#0e2246] shadow-sm hover:scale-[1.02]'
+                      : 'border-slate-400 hover:border-navy shadow-sm hover:scale-[1.02]'
                       }`}
                     aria-label="Authenticate with Face ID"
                   >
-                    <svg className="h-8 w-8 text-[#0f213d]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg className="h-8 w-8 text-navy" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M5 8.5V7a2 2 0 0 1 2-2h1.5M15.5 5H17a2 2 0 0 1 2 2v1.5M5 15.5V17a2 2 0 0 0 2 2h1.5M19 15.5V17a2 2 0 0 1-2 2h-1.5" />
                       <circle cx="9.5" cy="10.5" r="0.8" fill="currentColor" />
                       <circle cx="14.5" cy="10.5" r="0.8" fill="currentColor" />
@@ -527,7 +551,7 @@ const Login = ({ onSuccess }) => {
 
                 <div className="mt-4 w-full rounded-[16px] border border-[#fde3c8] bg-[#fffaf5] px-4 py-3.5 text-center">
                   <p className="text-[12.5px] leading-relaxed text-slate-600">
-                    Use Face ID for quick, secure access. Center your face in good lighting while the 3-frame biometric scan completes.
+                    Enter your FIN number, then tap the circle. Center your face in good lighting and hold still for a moment.
                   </p>
                 </div>
 
@@ -538,7 +562,7 @@ const Login = ({ onSuccess }) => {
           {message && (
             <p
               className={`mt-4 rounded-[12px] px-3.5 py-2.5 text-center text-[13px] ${message.type === 'ok'
-                ? 'border border-emerald-500/20 bg-emerald-500/10 text-emerald-600'
+                ? 'border border-emerald-500/20 bg-emerald-500/10 text-ok'
                 : 'border border-rose-500/20 bg-rose-500/10 text-rose-600'
                 }`}
               role="status"

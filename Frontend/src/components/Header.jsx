@@ -25,8 +25,8 @@ const Header = ({ onLogout, onLogoClick }) => {
   })()
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-[#e5eaf2] bg-white select-none">
-      <div className="flex h-[56px] w-full items-center justify-between gap-4 px-6 sm:px-8 lg:px-10">
+    <header className="sticky top-0 z-40 w-full border-b border-line bg-white select-none">
+      <div className="flex h-16 w-full items-center justify-between gap-4 px-6 sm:px-8 lg:px-10">
         {/* Left Side: Logo */}
         <div className="flex flex-1 items-center gap-8">
           <button
@@ -34,7 +34,7 @@ const Header = ({ onLogout, onLogoClick }) => {
             onClick={onLogoClick}
             className="flex cursor-pointer items-center border-0 bg-transparent p-0 transition hover:opacity-90"
           >
-            <img src={logo} alt="SkillBridge" className="h-8 w-auto object-contain" />
+            <img src={logo} alt="SkillBridge" className="h-13 w-auto object-contain" />
           </button>
         </div>
 
@@ -44,16 +44,18 @@ const Header = ({ onLogout, onLogoClick }) => {
             <button
               type="button"
               onClick={() => setDropdownOpen(!dropdownOpen)}
+              aria-label="Account menu"
+              aria-expanded={dropdownOpen}
               className="flex cursor-pointer items-center gap-1.5 rounded-full p-0.5 pl-0.5 pr-2 border border-slate-200 bg-slate-50 hover:bg-slate-100 transition shadow-xs"
             >
               {/* Avatar circle with name's first letter */}
-              <div className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-tr from-[#ff8c21] to-[#f58220] text-white font-extrabold text-xs shadow-sm ring-2 ring-orange-100 uppercase">
+              <div className="grid h-8 w-8 place-items-center rounded-full bg-orange text-navy font-bold text-sm">
                 {initial}
               </div>
 
               {/* Dropdown Chevron Icon */}
               <svg
-                className={`h-4 w-4 text-slate-500 transition-transform duration-200 ml-0.5 ${dropdownOpen ? 'rotate-180 text-[#ff8c21]' : ''}`}
+                className={`h-4 w-4 text-slate-500 transition-transform duration-200 ml-0.5 ${dropdownOpen ? 'rotate-180' : ''}`}
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -65,7 +67,7 @@ const Header = ({ onLogout, onLogoClick }) => {
 
             {/* Dropdown Menu */}
             {dropdownOpen && (
-              <div className="absolute right-0 mt-2 w-52 origin-top-right rounded-xl border border-[#e5eaf2] bg-white p-1.5 shadow-[0_10px_30px_rgba(15,27,45,0.08)] ring-1 ring-black/5 animate-panel-in z-50">
+              <div className="absolute right-0 mt-2 w-52 origin-top-right rounded-xl border border-line bg-white p-1.5 shadow-[0_10px_30px_rgba(15,27,45,0.08)] ring-1 ring-black/5 animate-panel-in z-50">
                 <div className="px-3 py-2 border-b border-slate-100 text-xs text-slate-400">
                   Signed in as <br />
                   <strong className="text-slate-700 truncate block font-semibold">{user?.email || displayName}</strong>
@@ -78,9 +80,9 @@ const Header = ({ onLogout, onLogoClick }) => {
                       window.location.href = '/certificates'
                     }
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 transition hover:bg-orange-50 hover:text-[#ff7a00] border-0 bg-transparent my-0.5"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 transition hover:bg-orange-50 hover:text-orange-700 border-0 bg-transparent my-0.5"
                 >
-                  My Certificates
+                  My certificates
                 </button>
 
                 <button

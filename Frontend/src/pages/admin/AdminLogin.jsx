@@ -6,7 +6,7 @@ import logo from '../../assets/SkillBridge_AI.png';
 import { api } from '../../services/api';
 
 const MailIcon = () => (
-  <svg className="h-5 w-5 text-[#8aa5ca]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <svg className="h-5 w-5 text-slate-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path
       d="M4 6.75A1.75 1.75 0 0 1 5.75 5h12.5A1.75 1.75 0 0 1 20 6.75v10.5A1.75 1.75 0 0 1 18.25 19H5.75A1.75 1.75 0 0 1 4 17.25V6.75Z"
       stroke="currentColor"
@@ -17,14 +17,14 @@ const MailIcon = () => (
 );
 
 const LockIcon = () => (
-  <svg className="h-5 w-5 text-[#8aa5ca]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <svg className="h-5 w-5 text-slate-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <rect x="5.25" y="10.5" width="13.5" height="9.25" rx="2.2" stroke="currentColor" strokeWidth="1.7" />
     <path d="M8.25 10.5V8.4a3.75 3.75 0 0 1 7.5 0v2.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
   </svg>
 );
 
 const BuildingIcon = () => (
-  <svg className="h-5 w-5 text-[#8aa5ca]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <svg className="h-5 w-5 text-slate-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path
       d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16M9 7h1m4 0h1M9 11h1m4 0h1M9 15h1m4 0h1"
       stroke="currentColor"
@@ -36,14 +36,14 @@ const BuildingIcon = () => (
 );
 
 const KeyIcon = () => (
-  <svg className="h-5 w-5 text-[#8aa5ca]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <svg className="h-5 w-5 text-slate-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <circle cx="8" cy="12" r="4" stroke="currentColor" strokeWidth="1.7" />
     <path d="m12 12 8 0m-3-3v3m3-3v3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
   </svg>
 );
 
 const ShieldCheckIcon = () => (
-  <svg className="h-5 w-5 text-[#f06400]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <svg className="h-5 w-5 text-orange-700" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path
       d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
       stroke="currentColor"
@@ -197,7 +197,7 @@ export default function AdminLogin() {
     }
   };
 
-  // Handle Reset Password Submit (From Forgot Password)
+  // Handle Reset password Submit (From Forgot Password)
   const handleResetSubmit = async (e) => {
     e.preventDefault();
     setError(null);
@@ -303,11 +303,11 @@ export default function AdminLogin() {
     <main className="skillbridge-login min-h-screen w-full bg-[#f8fafc] flex flex-col items-center justify-center px-4 py-8 font-sans">
       <div className="w-full max-w-[420px] flex flex-col items-center">
         {/* Brand Logo */}
-        <header className="mb-7 flex flex-col items-center text-center">
+        <header className="mb-4 flex flex-col items-center text-center">
           <img
             src={logo}
             alt="SkillBridge"
-            className="h-9 w-auto object-contain cursor-pointer"
+            className="h-16 w-auto object-contain cursor-pointer"
             onClick={() => navigate('/')}
           />
         </header>
@@ -317,11 +317,11 @@ export default function AdminLogin() {
           {/* Header Title based on Mode */}
           {mode === 'login' && (
             <div className="text-center">
-              <h1 className="text-[25px] font-bold tracking-tight text-[#0f172a]">
+              <h1 className="text-[25px] font-bold tracking-tight text-navy">
                 Welcome back
               </h1>
-              <p className="mt-1 text-[13.5px] leading-snug text-slate-500">
-                Log in to Company Admin Portal
+              <p className="mt-1 text-sm leading-snug text-slate-500">
+                For company administrators
               </p>
             </div>
           )}
@@ -331,10 +331,10 @@ export default function AdminLogin() {
               <div className="mx-auto w-10 h-10 rounded-2xl bg-orange-50 border border-orange-200/60 flex items-center justify-center mb-3">
                 <ShieldCheckIcon />
               </div>
-              <h1 className="text-[23px] font-bold tracking-tight text-[#0f172a]">
-                Set Permanent Password
+              <h1 className="text-[23px] font-bold tracking-tight text-navy">
+                Set permanent password
               </h1>
-              <p className="mt-1 text-[13px] leading-snug text-slate-500">
+              <p className="mt-1 text-sm leading-snug text-slate-500">
                 You logged in with a system-generated password. Please create your own secure password to proceed.
               </p>
             </div>
@@ -342,10 +342,10 @@ export default function AdminLogin() {
 
           {mode === 'forgot' && (
             <div className="text-center">
-              <h1 className="text-[25px] font-bold tracking-tight text-[#0f172a]">
-                Reset Password
+              <h1 className="text-[25px] font-bold tracking-tight text-navy">
+                Reset password
               </h1>
-              <p className="mt-1 text-[13.5px] leading-snug text-slate-500">
+              <p className="mt-1 text-sm leading-snug text-slate-500">
                 Enter your admin email to receive a verification code
               </p>
             </div>
@@ -353,10 +353,10 @@ export default function AdminLogin() {
 
           {mode === 'reset' && (
             <div className="text-center">
-              <h1 className="text-[25px] font-bold tracking-tight text-[#0f172a]">
-                New Password
+              <h1 className="text-[25px] font-bold tracking-tight text-navy">
+                New password
               </h1>
-              <p className="mt-1 text-[13.5px] leading-snug text-slate-500">
+              <p className="mt-1 text-sm leading-snug text-slate-500">
                 Enter the 6-digit code sent to <strong className="text-slate-700">{resetEmail}</strong>
               </p>
             </div>
@@ -364,7 +364,7 @@ export default function AdminLogin() {
 
           {/* Feedback Messages */}
           {error && (
-            <div className="mt-5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-[13px] flex items-center space-x-2">
+            <div className="mt-5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-sm flex items-center space-x-2">
               <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -373,8 +373,8 @@ export default function AdminLogin() {
           )}
 
           {successMsg && (
-            <div className="mt-5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[13px] flex items-center space-x-2">
-              <svg className="w-4 h-4 shrink-0 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <div className="mt-5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm flex items-center space-x-2">
+              <svg className="w-4 h-4 shrink-0 text-ok" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
               </svg>
               <span>{successMsg}</span>
@@ -386,7 +386,7 @@ export default function AdminLogin() {
             <form onSubmit={handleLoginSubmit} className="mt-5 space-y-3.5" noValidate>
 
               {/* Admin Email Field */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <MailIcon />
                 </span>
@@ -395,14 +395,15 @@ export default function AdminLogin() {
                   required
                   autoComplete="username"
                   placeholder="admin@yourcompany.com"
+                  aria-label="Email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
                 />
               </div>
 
               {/* Password Field with Eye Icon */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <LockIcon />
                 </span>
@@ -411,14 +412,15 @@ export default function AdminLogin() {
                   required
                   autoComplete="current-password"
                   placeholder="••••••••••••"
+                  aria-label="Password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="shrink-0 p-1 text-[#8aa5ca] hover:text-slate-600 transition-colors cursor-pointer"
+                  className="shrink-0 p-1 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   <EyeIcon open={showPassword} />
@@ -436,17 +438,17 @@ export default function AdminLogin() {
                     setSuccessMsg(null);
                     setMode('forgot');
                   }}
-                  className="text-[12.5px] font-medium text-[#f06400] hover:text-[#d45600] hover:underline cursor-pointer transition-colors"
+                  className="text-sm font-medium text-orange-700 hover:text-orange-800 hover:underline cursor-pointer transition-colors"
                 >
                   Forgot password?
                 </button>
               </div>
 
-              {/* Vibrant Orange Sign In Button */}
+              {/* Vibrant Orange Sign in Button */}
               <button
                 type="submit"
                 disabled={loading}
-                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-[#f06400] hover:bg-[#e05800] active:scale-[0.99] text-white font-semibold text-[14.5px] shadow-[0_8px_20px_rgba(240,100,0,0.28)] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-orange hover:bg-orange-hot text-navy font-bold text-[15px] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {loading ? (
                   <span className="flex items-center space-x-2">
@@ -457,7 +459,7 @@ export default function AdminLogin() {
                     <span>Signing in…</span>
                   </span>
                 ) : (
-                  <span>Sign In →</span>
+                  <span>Sign in</span>
                 )}
               </button>
             </form>
@@ -467,15 +469,15 @@ export default function AdminLogin() {
           {mode === 'initial-password' && (
             <form onSubmit={handleInitialPasswordSubmit} className="mt-5 space-y-3.5" noValidate>
               {/* Account badge */}
-              <div className="p-3 rounded-2xl bg-[#edf4fe] border border-blue-200/60 text-slate-700 text-[12px] flex items-center justify-between">
+              <div className="p-3 rounded-2xl bg-slate-100 border border-blue-200/60 text-slate-700 text-sm flex items-center justify-between">
                 <span className="font-medium text-slate-500">Account:</span>
-                <span className="font-semibold text-[#0f172a] truncate max-w-[220px]">
+                <span className="font-semibold text-navy truncate max-w-[220px]">
                   {pendingAdmin?.admin?.email}
                 </span>
               </div>
 
-              {/* New Password */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              {/* New password */}
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <LockIcon />
                 </span>
@@ -483,22 +485,23 @@ export default function AdminLogin() {
                   type={showInitialNewPassword ? 'text' : 'password'}
                   required
                   placeholder="New Permanent Password (min 6 chars)"
+                  aria-label="New Permanent Password"
                   value={initialNewPassword}
                   onChange={(e) => setInitialNewPassword(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowInitialNewPassword((v) => !v)}
-                  className="shrink-0 p-1 text-[#8aa5ca] hover:text-slate-600 transition-colors cursor-pointer"
+                  className="shrink-0 p-1 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                   aria-label={showInitialNewPassword ? 'Hide password' : 'Show password'}
                 >
                   <EyeIcon open={showInitialNewPassword} />
                 </button>
               </div>
 
-              {/* Confirm New Password */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              {/* Confirm New password */}
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <LockIcon />
                 </span>
@@ -506,17 +509,18 @@ export default function AdminLogin() {
                   type={showInitialNewPassword ? 'text' : 'password'}
                   required
                   placeholder="Confirm Permanent Password"
+                  aria-label="Confirm Permanent Password"
                   value={initialConfirmPassword}
                   onChange={(e) => setInitialConfirmPassword(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
                 />
               </div>
 
-              {/* Save Password & Sign In Button */}
+              {/* Save Password & Sign in Button */}
               <button
                 type="submit"
                 disabled={loading}
-                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-[#f06400] hover:bg-[#e05800] active:scale-[0.99] text-white font-semibold text-[14.5px] shadow-[0_8px_20px_rgba(240,100,0,0.28)] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-orange hover:bg-orange-hot text-navy font-bold text-[15px] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {loading ? (
                   <span className="flex items-center space-x-2">
@@ -527,7 +531,7 @@ export default function AdminLogin() {
                     <span>Setting password…</span>
                   </span>
                 ) : (
-                  <span>Set Password & Enter Dashboard →</span>
+                  <span>Set Password & Enter Dashboard</span>
                 )}
               </button>
 
@@ -541,7 +545,7 @@ export default function AdminLogin() {
                     setPassword('');
                     setMode('login');
                   }}
-                  className="text-[13px] font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                  className="text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
                 >
                   ← Back to Login
                 </button>
@@ -553,21 +557,22 @@ export default function AdminLogin() {
           {mode === 'forgot' && (
             <form onSubmit={handleForgotSubmit} className="mt-5 space-y-3.5" noValidate>
               {/* Optional Company Code */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <BuildingIcon />
                 </span>
                 <input
                   type="text"
                   placeholder="Company Code (Optional or Auto-detect)"
+                  aria-label="Company Code"
                   value={resetCompanyCode}
                   onChange={(e) => setResetCompanyCode(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
                 />
               </div>
 
               {/* Admin Email */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <MailIcon />
                 </span>
@@ -575,17 +580,18 @@ export default function AdminLogin() {
                   type="email"
                   required
                   placeholder="admin@yourcompany.com"
+                  aria-label="Email"
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
                 />
               </div>
 
-              {/* Send Reset Code Button */}
+              {/* Send reset code Button */}
               <button
                 type="submit"
                 disabled={loading}
-                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-[#f06400] hover:bg-[#e05800] active:scale-[0.99] text-white font-semibold text-[14.5px] shadow-[0_8px_20px_rgba(240,100,0,0.28)] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-orange hover:bg-orange-hot text-navy font-bold text-[15px] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {loading ? (
                   <span className="flex items-center space-x-2">
@@ -596,7 +602,7 @@ export default function AdminLogin() {
                     <span>Sending code…</span>
                   </span>
                 ) : (
-                  <span>Send Reset Code →</span>
+                  <span>Send reset code</span>
                 )}
               </button>
 
@@ -608,7 +614,7 @@ export default function AdminLogin() {
                     setSuccessMsg(null);
                     setMode('login');
                   }}
-                  className="text-[13px] font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                  className="text-sm font-medium text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
                 >
                   ← Back to Login
                 </button>
@@ -620,7 +626,7 @@ export default function AdminLogin() {
           {mode === 'reset' && (
             <form onSubmit={handleResetSubmit} className="mt-5 space-y-3.5" noValidate>
               {/* 6-Digit Code */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <KeyIcon />
                 </span>
@@ -629,14 +635,15 @@ export default function AdminLogin() {
                   required
                   maxLength={6}
                   placeholder="Enter 6-digit code (e.g. 123456)"
+                  aria-label="Enter 6-digit code"
                   value={verificationCode}
                   onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] font-mono tracking-wider text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm font-mono tracking-wider text-slate-800 placeholder-slate-400 pl-3 focus:outline-none"
                 />
               </div>
 
-              {/* New Password */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              {/* New password */}
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <LockIcon />
                 </span>
@@ -644,22 +651,23 @@ export default function AdminLogin() {
                   type={showNewPassword ? 'text' : 'password'}
                   required
                   placeholder="New password (min 6 chars)"
+                  aria-label="New password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowNewPassword((v) => !v)}
-                  className="shrink-0 p-1 text-[#8aa5ca] hover:text-slate-600 transition-colors cursor-pointer"
+                  className="shrink-0 p-1 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                   aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                 >
                   <EyeIcon open={showNewPassword} />
                 </button>
               </div>
 
-              {/* Confirm New Password */}
-              <div className="relative flex items-center rounded-2xl bg-[#edf4fe] px-4 py-3 border border-transparent focus-within:border-blue-300 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100/60 transition-all">
+              {/* Confirm New password */}
+              <div className="relative flex items-center rounded-2xl bg-white px-4 py-3 border border-slate-300 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
                 <span className="pointer-events-none shrink-0">
                   <LockIcon />
                 </span>
@@ -667,9 +675,10 @@ export default function AdminLogin() {
                   type={showNewPassword ? 'text' : 'password'}
                   required
                   placeholder="Confirm new password"
+                  aria-label="Confirm new password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full bg-transparent border-none outline-none text-[13.5px] text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
+                  className="w-full bg-transparent border-none outline-none text-sm text-slate-800 placeholder-slate-400 pl-3 pr-2 focus:outline-none"
                 />
               </div>
 
@@ -677,7 +686,7 @@ export default function AdminLogin() {
               <button
                 type="submit"
                 disabled={loading}
-                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-[#f06400] hover:bg-[#e05800] active:scale-[0.99] text-white font-semibold text-[14.5px] shadow-[0_8px_20px_rgba(240,100,0,0.28)] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                className="mt-2 w-full py-3.5 px-4 rounded-2xl bg-orange hover:bg-orange-hot text-navy font-bold text-[15px] transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {loading ? (
                   <span className="flex items-center space-x-2">
@@ -688,11 +697,11 @@ export default function AdminLogin() {
                     <span>Resetting password…</span>
                   </span>
                 ) : (
-                  <span>Update Password →</span>
+                  <span>Update password</span>
                 )}
               </button>
 
-              <div className="pt-2 flex items-center justify-between text-[13px]">
+              <div className="pt-2 flex items-center justify-between text-sm">
                 <button
                   type="button"
                   onClick={() => {

@@ -15,7 +15,16 @@ const backendDir = path.resolve(__dirname, '..');
 dotenv.config({ path: path.join(backendDir, '.env') });
 
 const RETENTION_DAYS = 14;
-const BACKUPS_DIR = path.join(backendDir, 'backups');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const STALE_RUN_MS = 6 * 60 * 60 * 1000; // an unfinished run this old was killed
+const FOLDER_PREFIX = 'backup_';
+// The app runs from the project root on the server and from Backend in development.
+const UPLOAD_DIRS = [
+  { name: 'Backend', dir: path.join(backendDir, 'uploads') },
+  { name: 'root', dir: path.join(backendDir, '..', 'uploads') },
+];
+// Set BACKUP_DIR to another disk, or a disk failure takes the backups with it.
+const defaultBackupsDir = () => process.env.BACKUP_DIR || path.join(backendDir, 'backups');
 
 function findPgDumpExecutable() {
   const commonPaths = [
@@ -82,6 +91,7 @@ async function dumpDatabase(pgDumpPath, dbConfig, outputPath) {
     return true;
   } catch (error) {
     console.error(`[Backup] Dump failed for ${dbConfig.database}:`, error.message);
+    fs.rmSync(outputPath, { force: true }); // half a dump must not look like a backup
     return false;
   }
 }
@@ -89,11 +99,12 @@ async function dumpDatabase(pgDumpPath, dbConfig, outputPath) {
 function cleanOldBackups(backupDir, retentionDays) {
   if (!fs.existsSync(backupDir)) return;
   const now = Date.now();
-  const maxAgeMs = retentionDays * 24 * 60 * 60 * 1000;
+  const maxAgeMs = retentionDays * DAY_MS;
 
   const entries = fs.readdirSync(backupDir, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isDirectory()) {
+    // Only our own dated folders: BACKUP_DIR may hold other things, and "uploads" is kept.
+    if (entry.isDirectory() && entry.name.startsWith(FOLDER_PREFIX)) {
       const dirPath = path.join(backupDir, entry.name);
       try {
         const stats = fs.statSync(dirPath);
@@ -108,57 +119,109 @@ function cleanOldBackups(backupDir, retentionDays) {
   }
 }
 
-export async function runDailyBackup() {
-  console.log('====================================================');
+/** Every database to back up: main, master and one per company, each once. */
+export function backupTargets(mainUrl, masterUrl, companies = []) {
+  const seen = new Set();
+  return [
+    { label: 'primary', url: mainUrl },
+    { label: 'master', url: masterUrl },
+    ...companies.map((c) => ({ label: `company_${c.code}`, url: c.dbUrl })),
+  ].flatMap(({ label, url }) => {
+    const config = parseDbUrl(url);
+    if (!config) return [{ label, config: null }]; // reported as failed, never skipped silently
+    const key = `${config.host}:${config.port}/${config.database}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ label, config }];
+  });
+}
+
+/** Copies new and changed uploads into one mirror. Files deleted by the app stay in the mirror. */
+async function mirrorUploads(uploadDirs, targetDir) {
+  for (const { name, dir } of uploadDirs) {
+    if (!fs.existsSync(dir)) continue;
+    await fs.promises.cp(dir, path.join(targetDir, name), {
+      recursive: true,
+      preserveTimestamps: true,
+      filter: (from, to) => {
+        if (path.basename(from) === 'tmp-course-uploads') return false;
+        const source = fs.statSync(from, { throwIfNoEntry: false });
+        if (!source) return false; // deleted while copying
+        if (source.isDirectory()) return true;
+        const copy = fs.statSync(to, { throwIfNoEntry: false });
+        return !copy || copy.size !== source.size || Math.abs(copy.mtimeMs - source.mtimeMs) > 2000;
+      },
+    });
+  }
+}
+
+async function listCompanyDatabases() {
+  const { default: masterPrisma } = await import('../config/masterPrisma.js');
+  return masterPrisma.company.findMany({ select: { code: true, dbUrl: true } });
+}
+
+/** True when no backup finished in the last day and none is running. */
+export function isBackupDue(backupsDir = defaultBackupsDir(), now = Date.now()) {
+  if (!fs.existsSync(backupsDir)) return true;
+  return !fs.readdirSync(backupsDir).some((name) => {
+    if (!name.startsWith(FOLDER_PREFIX)) return false;
+    const age = now - fs.statSync(path.join(backupsDir, name)).mtimeMs;
+    return age < (name.endsWith('.partial') ? STALE_RUN_MS : DAY_MS);
+  });
+}
+
+export async function runDailyBackup({
+  backupsDir = defaultBackupsDir(),
+  uploadDirs = UPLOAD_DIRS,
+  listCompanies = listCompanyDatabases,
+  dump = (config, outFile) => dumpDatabase(findPgDumpExecutable(), config, outFile),
+} = {}) {
   console.log(`[Daily Backup] Starting backup at ${new Date().toISOString()}`);
-  console.log('====================================================');
 
-  if (!fs.existsSync(BACKUPS_DIR)) {
-    fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  const targetDir = path.join(backupsDir, `${FOLDER_PREFIX}${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  const workDir = `${targetDir}.partial`;
+  fs.mkdirSync(workDir, { recursive: true });
+
+  const { getMasterDbUrl } = await import('../config/masterPrisma.js'); // after .env is loaded
+  const failed = [];
+  let companies = [];
+  try {
+    companies = await listCompanies();
+  } catch (err) {
+    console.error('[Backup] Could not list the companies:', err.message);
+    failed.push('company list');
   }
 
-  const pgDumpPath = findPgDumpExecutable();
-  console.log(`[Backup] Using pg_dump executable: ${pgDumpPath}`);
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const targetDir = path.join(BACKUPS_DIR, `backup_${timestamp}`);
-  fs.mkdirSync(targetDir, { recursive: true });
-
-  const targets = [];
-
-  const mainDb = parseDbUrl(process.env.DATABASE_URL);
-  if (mainDb) {
-    targets.push({ config: mainDb, label: 'primary' });
+  let count = 0;
+  for (const { label, config } of backupTargets(process.env.DATABASE_URL, getMasterDbUrl(), companies)) {
+    if (!config) failed.push(`${label} (no readable database address)`);
+    else if (await dump(config, path.join(workDir, `${config.database}_${label}.dump`))) count += 1;
+    else failed.push(config.database);
   }
 
-  const masterDb = parseDbUrl(process.env.MASTER_DATABASE_URL);
-  if (masterDb && (!mainDb || masterDb.database !== mainDb.database)) {
-    targets.push({ config: masterDb, label: 'master' });
+  try {
+    await mirrorUploads(uploadDirs, path.join(backupsDir, 'uploads'));
+  } catch (err) {
+    console.error('[Backup] Could not copy the uploaded files:', err.message);
+    failed.push('uploaded files');
   }
 
-  let successCount = 0;
-  for (const target of targets) {
-    const outFile = path.join(targetDir, `${target.config.database}_${target.label}.dump`);
-    const ok = await dumpDatabase(pgDumpPath, target.config, outFile);
-    if (ok) successCount++;
-  }
+  fs.renameSync(workDir, targetDir);
+  // Old backups are only dropped when there is a complete new one.
+  if (failed.length === 0) cleanOldBackups(backupsDir, RETENTION_DAYS);
 
-  cleanOldBackups(BACKUPS_DIR, RETENTION_DAYS);
+  if (failed.length) console.error(`[Daily Backup] INCOMPLETE: ${count} database(s) saved to ${targetDir}. Failed: ${failed.join(', ')}`);
+  else console.log(`[Daily Backup] Completed: ${count} database(s) and the uploaded files saved to ${backupsDir}`);
 
-  console.log('====================================================');
-  console.log(`[Daily Backup] Completed: ${successCount} database(s) backed up to ${targetDir}`);
-  console.log('====================================================');
-
-  return { success: successCount > 0, backupDir: targetDir, count: successCount };
+  return { success: failed.length === 0, backupDir: targetDir, count, failed };
 }
 
 // Allow standalone execution: node scripts/daily_backup.js
 if (process.argv[1] && process.argv[1].endsWith('daily_backup.js')) {
   runDailyBackup()
-    .then(() => process.exit(0))
+    .then(({ success }) => process.exit(success ? 0 : 1))
     .catch((err) => {
       console.error('Fatal backup error:', err);
       process.exit(1);
     });
 }
-

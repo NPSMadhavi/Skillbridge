@@ -4,6 +4,15 @@ import { toast } from 'react-toastify'
 import { api } from '../../services/api'
 import VideoDashboard from '../../components/admin/VideoDashboard'
 
+const VIDEO_STATUS_LABELS = {
+  NOT_STARTED: 'Not started',
+  QUEUED: 'Waiting',
+  PROCESSING: 'Making videos',
+  COMPLETED: 'Ready',
+  FAILED: 'Failed',
+  CANCELLED: 'Stopped',
+}
+
 const AdminCourses = () => {
   const [coursesList, setCoursesList] = useState([])
   const [loading, setLoading] = useState(false)
@@ -242,7 +251,7 @@ const AdminCourses = () => {
       setIsGenerating(false)
       setShowModal(false)
       resetCreateForm()
-      toast.success('Course uploaded! AI curriculum and knowledge chunks are being processed...')
+      toast.success('Course uploaded. Its lessons are being written now.')
       fetchCourses()
     } catch (err) {
       clearTimeout(t1)
@@ -318,7 +327,7 @@ const AdminCourses = () => {
   }
 
   const handleDelete = async (courseId) => {
-    if (!window.confirm('Are you sure you want to delete this course module? This action cannot be undone.')) {
+    if (!window.confirm('Delete this course? This cannot be undone.')) {
       return
     }
     try {
@@ -337,9 +346,9 @@ const AdminCourses = () => {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
-            Course Manager
+            Courses
           </h1>
-          <p className="mt-1 text-sm text-muted">Create, view, update, and delete course modules.</p>
+          <p className="mt-1 text-sm text-muted">Upload a document and it becomes a course.</p>
         </div>
         <button
           type="button"
@@ -347,16 +356,16 @@ const AdminCourses = () => {
             resetCreateForm()
             setShowModal(true)
           }}
-          className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-orange px-4.5 py-2.5 text-sm font-semibold text-white shadow-[0_10px_24px_rgba(240,106,0,0.22)] transition hover:brightness-105 border-0"
+          className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-orange px-4.5 py-2.5 text-sm font-semibold text-navy transition hover:brightness-105 border-0"
         >
-          + Create New Course
+          + Create course
         </button>
       </div>
 
       {/* Catalog Grid */}
       {coursesList.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line bg-panel px-6 py-12 text-center shadow-sm">
-          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-orange/10 text-orange">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-orange/10 text-orange-700">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
             </svg>
@@ -371,7 +380,7 @@ const AdminCourses = () => {
               resetCreateForm()
               setShowModal(true)
             }}
-            className="mt-5 inline-flex cursor-pointer items-center justify-center rounded-xl bg-orange px-4 py-2.5 text-xs font-bold text-white border-0 hover:brightness-105"
+            className="mt-5 inline-flex cursor-pointer items-center justify-center rounded-xl bg-orange px-4 py-2.5 text-xs font-bold text-navy border-0 hover:brightness-105"
           >
             Create your first course
           </button>
@@ -388,30 +397,29 @@ const AdminCourses = () => {
                 : (Array.isArray(curriculumData.lessons) ? curriculumData.lessons : [])
               const modules = Array.isArray(curriculumData.curriculum) ? curriculumData.curriculum : []
               const rawChunkCount = course.chunksCount ?? course._count?.chunks ?? (Array.isArray(course.chunks) ? course.chunks.length : 0)
-              const moduleCount = course.modulesCount || modules.length || (lessons.length > 0 ? Math.ceil(lessons.length / 4) : 0) || rawChunkCount || (course.slides?.length) || 0
-              const displayCount = moduleCount || lessons.length || rawChunkCount || 0
+              const displayCount = modules.length || lessons.length || rawChunkCount || course.slides?.length || 0
               const isProcessing = course.isAiGenerating || curriculumData.isAiGenerating || course.processingStatus === 'PROCESSING' || curriculumData.processingStatus === 'PROCESSING' || (displayCount === 0 && (!lessons || lessons.length === 0) && curriculumData.processingStatus !== 'FAILED' && course.processingStatus !== 'FAILED')
               const isFailed = course.processingStatus === 'FAILED' || curriculumData.processingStatus === 'FAILED'
 
               return (
                 <article
                   key={course.id}
-                  className="flex flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-sm transition hover:shadow-md"
+                  className="flex flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-sm"
                 >
-                  <div className="h-32 bg-gradient-to-br from-navy to-sky relative p-5 flex flex-col justify-end text-white">
+                  <div className="h-32 bg-navy relative p-5 flex flex-col justify-end text-white">
                     <div className="absolute top-4 right-4 flex items-center gap-1.5">
                       {isProcessing ? (
-                        <span className="rounded-full bg-amber-500/30 text-amber-200 border border-amber-400/40 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold tracking-wide flex items-center gap-1.5 animate-pulse">
+                        <span className="rounded-full bg-amber-500/30 text-amber-200 border border-amber-400/40 px-2.5 py-0.5 text-xs font-bold flex items-center gap-1.5 animate-pulse">
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-                          Processing AI...
+                          Writing lessons…
                         </span>
                       ) : isFailed ? (
-                        <span className="rounded-full bg-rose-500/30 text-rose-200 border border-rose-400/40 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold tracking-wide" title={curriculumData.processingError || 'Document processing failed'}>
+                        <span className="rounded-full bg-rose-500/30 text-rose-200 border border-rose-400/40 px-2.5 py-0.5 text-xs font-bold" title={curriculumData.processingError || 'Document processing failed'}>
                           Failed
                         </span>
                       ) : (
-                        <span className="rounded-full bg-white/15 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-bold tracking-wide">
-                          {displayCount} {displayCount === 1 ? 'Module' : 'Modules'}
+                        <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold">
+                          {lessons.length} {lessons.length === 1 ? 'lesson' : 'lessons'}
                         </span>
                       )}
                     </div>
@@ -422,8 +430,7 @@ const AdminCourses = () => {
                       {course.description}
                     </p>
                     {course.curriculum?.videoGeneration?.status === 'COMPLETED' && (
-                      <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-500 w-fit">
-                        <span>🎬</span>
+                      <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-ok w-fit">
                         <span>AI Video Ready ({Object.keys(course.curriculum.videoGeneration.videos || {}).length} langs)</span>
                       </div>
                     )}
@@ -490,7 +497,7 @@ const AdminCourses = () => {
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line bg-ink text-xs font-semibold text-fg hover:border-sky/40 hover:text-sky transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  ← Prev
+                  Prev
                 </button>
 
                 <div className="flex items-center gap-1">
@@ -508,7 +515,7 @@ const AdminCourses = () => {
                             onClick={() => setCurrentPage(p)}
                             className={`h-7 min-w-7 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                               currentPage === p
-                                ? 'bg-sky text-white shadow-xs font-bold'
+                                ? 'bg-navy text-white shadow-xs font-bold'
                                 : 'border border-line bg-ink text-muted hover:text-fg hover:border-sky/30'
                             }`}
                           >
@@ -525,7 +532,7 @@ const AdminCourses = () => {
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line bg-ink text-xs font-semibold text-fg hover:border-sky/40 hover:text-sky transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  Next →
+                  Next
                 </button>
               </div>
             </div>
@@ -536,12 +543,12 @@ const AdminCourses = () => {
 
       {/* Creation Modal */}
       {showModal && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto">
-          <div className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl animate-rise-in text-fg my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto">
+          <div className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl text-fg my-auto">
             {!isGenerating ? (
               <form onSubmit={handlePublish} className="space-y-4">
                 <div className="flex items-center justify-between border-b border-line pb-3">
-                  <h2 className="font-display text-lg font-bold text-fg">Create New Course</h2>
+                  <h2 className="font-display text-lg font-bold text-fg">Create course</h2>
                   <button
                     type="button"
                     onClick={() => setShowModal(false)}
@@ -552,7 +559,7 @@ const AdminCourses = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="course-title" className="text-xs font-semibold text-muted">Course Name</label>
+                  <label htmlFor="course-title" className="text-xs font-semibold text-muted">Course name</label>
                   <input
                     id="course-title"
                     type="text"
@@ -565,7 +572,7 @@ const AdminCourses = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="course-desc" className="text-xs font-semibold text-muted">Course Description</label>
+                  <label htmlFor="course-desc" className="text-xs font-semibold text-muted">Course description</label>
                   <textarea
                     id="course-desc"
                     placeholder="Summarize what this course teaches learners..."
@@ -578,7 +585,7 @@ const AdminCourses = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted">Course Document</label>
+                  <label className="text-xs font-semibold text-muted">Course document</label>
                   <label className={`group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed transition p-6 text-center ${
                     selectedFile
                       ? 'border-orange bg-orange/5'
@@ -590,7 +597,7 @@ const AdminCourses = () => {
                       onChange={handleFileChange}
                       className="hidden"
                     />
-                    <div className="grid h-10 w-10 place-items-center rounded-xl bg-orange/10 text-orange">
+                    <div className="grid h-10 w-10 place-items-center rounded-xl bg-orange/10 text-orange-700">
                       <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                       </svg>
@@ -598,10 +605,10 @@ const AdminCourses = () => {
                     <span className="mt-2 text-xs font-bold text-fg break-all max-w-full px-2">
                       {selectedFile ? selectedFile.name : 'Upload Training Document, Slide, or Image'}
                     </span>
-                    <span className="text-[11px] text-muted mt-0.5">
+                    <span className="text-xs text-muted mt-0.5">
                       {selectedFile
                         ? `${(selectedFile.size / (1024 * 1024)).toFixed(2)} MB • Click to change document`
-                        : 'PDF, PPTX, PPT, Word (DOCX/DOC), Images (PNG/JPG/WEBP), Audio • Qwen AI Tutor Powered'}
+                        : 'PDF, PPTX, PPT, Word (DOCX/DOC), Images (PNG/JPG/WEBP), Audio'}
                     </span>
                   </label>
                 </div>
@@ -625,9 +632,9 @@ const AdminCourses = () => {
                   </button>
                   <button
                     type="submit"
-                    className="cursor-pointer rounded-lg bg-orange px-5 py-2 text-xs font-bold text-white border-0 hover:brightness-105 shadow-md"
+                    className="cursor-pointer rounded-lg bg-orange px-5 py-2 text-xs font-bold text-navy border-0 hover:brightness-105 shadow-md"
                   >
-                    Publish Course
+                    Publish course
                   </button>
                 </div>
               </form>
@@ -639,10 +646,10 @@ const AdminCourses = () => {
                 </div>
                 <h3 className="font-display font-bold text-fg text-sm">
                   {stage === 'uploading' && 'Uploading Document...'}
-                  {stage === 'parsing' && 'Parsing Text Content...'}
-                  {stage === 'structuring' && 'Chunking & Structuring Curriculum...'}
-                  {stage === 'finalizing' && 'Synthesizing Study Notes...'}
-                  {!stage && 'Creating Course Module...'}
+                  {stage === 'parsing' && 'Reading the document...'}
+                  {stage === 'structuring' && 'Planning the lessons...'}
+                  {stage === 'finalizing' && 'Writing the lessons...'}
+                  {!stage && 'Creating the course...'}
                 </h3>
                 <p className="mt-2 text-xs text-muted max-w-[260px] mx-auto leading-relaxed">
                   Structuring course curriculum, lessons, and assessment questions...
@@ -656,11 +663,11 @@ const AdminCourses = () => {
 
       {/* Edit Course Modal */}
       {editingCourse && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto">
-          <div className="relative w-full max-w-md rounded-3xl border border-line bg-panel p-6 shadow-2xl animate-rise-in text-fg my-auto">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto">
+          <div className="relative w-full max-w-md rounded-3xl border border-line bg-panel p-6 shadow-2xl text-fg my-auto">
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div className="flex items-center justify-between border-b border-line pb-3">
-                <h2 className="font-display text-lg font-bold text-fg">Edit Course Details</h2>
+                <h2 className="font-display text-lg font-bold text-fg">Edit course details</h2>
                 <button
                   type="button"
                   onClick={() => setEditingCourse(null)}
@@ -671,7 +678,7 @@ const AdminCourses = () => {
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="edit-course-title" className="text-xs font-semibold text-muted">Course Name</label>
+                <label htmlFor="edit-course-title" className="text-xs font-semibold text-muted">Course name</label>
                 <input
                   id="edit-course-title"
                   type="text"
@@ -683,7 +690,7 @@ const AdminCourses = () => {
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="edit-course-desc" className="text-xs font-semibold text-muted">Course Description</label>
+                <label htmlFor="edit-course-desc" className="text-xs font-semibold text-muted">Course description</label>
                 <textarea
                   id="edit-course-desc"
                   value={editDescription}
@@ -697,8 +704,8 @@ const AdminCourses = () => {
               {/* Replace Document Section */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-muted">Course Document</span>
-                  <span className="text-[11px] text-muted font-mono truncate max-w-[200px] inline-flex items-center gap-1" title={editingCourse.fileName}>
+                  <span className="font-semibold text-muted">Course document</span>
+                  <span className="text-xs text-muted font-mono truncate max-w-[200px] inline-flex items-center gap-1" title={editingCourse.fileName}>
                     <svg className="w-3 h-3 text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                     </svg>
@@ -715,7 +722,7 @@ const AdminCourses = () => {
                     onChange={handleEditFileChange}
                     className="hidden"
                   />
-                  <div className="grid h-9 w-9 place-items-center rounded-lg bg-orange/10 text-orange">
+                  <div className="grid h-9 w-9 place-items-center rounded-lg bg-orange/10 text-orange-700">
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                     </svg>
@@ -723,10 +730,10 @@ const AdminCourses = () => {
                   <span className="mt-1.5 text-xs font-bold text-fg break-all max-w-full px-2">
                     {editFile ? editFile.name : 'Upload New Document to Replace (Optional)'}
                   </span>
-                  <span className="text-[10px] text-muted mt-0.5">
+                  <span className="text-xs text-muted mt-0.5">
                     {editFile
                       ? `${(editFile.size / (1024 * 1024)).toFixed(2)} MB • Click to change document`
-                      : 'PDF, PPTX, PPT, Word (DOCX/DOC), Images (PNG/JPG/WEBP), Audio • Qwen AI Tutor Powered'}
+                      : 'PDF, PPTX, PPT, Word (DOCX/DOC), Images (PNG/JPG/WEBP), Audio'}
                   </span>
                   {editFile && (
                     <button
@@ -736,7 +743,7 @@ const AdminCourses = () => {
                         ev.stopPropagation()
                         setEditFile(null)
                       }}
-                      className="mt-2 text-[11px] text-danger hover:underline cursor-pointer bg-transparent border-0 font-semibold"
+                      className="mt-2 text-xs text-danger hover:underline cursor-pointer bg-transparent border-0 font-semibold"
                     >
                       ✕ Keep current document
                     </button>
@@ -764,7 +771,7 @@ const AdminCourses = () => {
                 <button
                   type="submit"
                   disabled={isUpdating}
-                  className="cursor-pointer rounded-lg bg-orange px-5 py-2 text-xs font-bold text-white border-0 hover:brightness-105 shadow-md disabled:opacity-60"
+                  className="cursor-pointer rounded-lg bg-orange px-5 py-2 text-xs font-bold text-navy border-0 hover:brightness-105 shadow-md disabled:opacity-60"
                 >
                   {isUpdating ? (editFile ? 'Reprocessing & Saving...' : 'Saving...') : 'Save Changes'}
                 </button>
@@ -777,8 +784,8 @@ const AdminCourses = () => {
 
       {/* View Curriculum / Details Modal */}
       {viewingCourse && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto">
-          <div className="relative w-full max-w-xl max-h-[85vh] overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl animate-rise-in text-fg my-auto space-y-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto">
+          <div className="relative w-full max-w-xl max-h-[85vh] overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl text-fg my-auto space-y-4">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
                 <h2 className="font-display text-lg font-bold text-fg">{viewingCourse.title}</h2>
@@ -797,14 +804,14 @@ const AdminCourses = () => {
             </div>
 
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-muted mb-1">Description</h4>
+              <h4 className="text-xs font-bold text-muted mb-1">Description</h4>
               <p className="text-xs text-fg leading-relaxed bg-ink p-3 rounded-xl border border-line">
                 {viewingCourse.description}
               </p>
             </div>
 
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-muted mb-2">Curriculum Lessons</h4>
+              <h4 className="text-xs font-bold text-muted mb-2">Curriculum lessons</h4>
               {(() => {
                 const curriculumData = typeof viewingCourse.curriculum === 'string'
                   ? JSON.parse(viewingCourse.curriculum)
@@ -820,24 +827,6 @@ const AdminCourses = () => {
                 const rawChunkCount = viewingCourse.chunksCount ?? viewingCourse._count?.chunks ?? chunks.length ?? 0
                 const isProcessing = curriculumData.processingStatus === 'PROCESSING' || curriculumData.isAiGenerating || viewingCourse.isAiGenerating
 
-                const formatLessonDuration = (lesson, idx) => {
-                  if (lesson.duration && lesson.duration !== '08:00' && lesson.duration !== '8m' && lesson.duration !== '10 mins') {
-                    return lesson.duration;
-                  }
-                  const exp = lesson.explanation || lesson.explanations?.en;
-                  if (exp && exp.length > 30) {
-                    const words = exp.split(/\s+/).filter(Boolean).length;
-                    const secs = Math.max(75, Math.min(300, Math.round(words / 2.15)));
-                    const m = Math.floor(secs / 60).toString().padStart(2, '0');
-                    const s = Math.floor(secs % 60).toString().padStart(2, '0');
-                    return `${m}:${s}`;
-                  }
-                  const slideCount = Array.isArray(lesson.sourceSlides) && lesson.sourceSlides.length > 0 ? lesson.sourceSlides.length : 1;
-                  const secs = Math.min(300, Math.max(75, slideCount * 75 + ((idx * 17) % 35)));
-                  const m = Math.floor(secs / 60).toString().padStart(2, '0');
-                  const s = Math.floor(secs % 60).toString().padStart(2, '0');
-                  return `${m}:${s}`;
-                };
 
                 if (viewDetailsLoading && lessons.length === 0) {
                   return (
@@ -853,8 +842,8 @@ const AdminCourses = () => {
                     <div className="p-4 rounded-xl bg-sky/10 border border-sky/30 text-xs text-sky flex items-center gap-2.5">
                       <div className="w-4 h-4 border-2 border-sky border-t-transparent rounded-full animate-spin shrink-0"></div>
                       <div>
-                        <p className="font-bold">AI Curriculum Generation in Progress</p>
-                        <p className="text-[11px] text-muted mt-0.5">The system is currently extracting slides, indexing vector concepts, and building structured lessons.</p>
+                        <p className="font-bold">Writing the lessons</p>
+                        <p className="text-xs text-muted mt-0.5">We are reading the document and turning it into lessons.</p>
                       </div>
                     </div>
                   )
@@ -867,23 +856,22 @@ const AdminCourses = () => {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-xs font-bold text-fg flex items-center gap-1.5">
-                            <span>🎬</span>
-                            <span>Lesson Videos</span>
+                            <span>Lesson videos</span>
                           </p>
-                          <p className="text-[11px] text-muted">
+                          <p className="text-xs text-muted">
                             One animated explainer per lesson: line drawings that draw themselves on as the teacher explains, with voice and subtitles
                           </p>
                         </div>
-                        <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
                           videoStatus?.status === 'COMPLETED'
-                            ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                            ? 'bg-emerald-500/15 text-ok border border-emerald-500/30'
                             : videoStatus?.status === 'FAILED'
                             ? 'bg-danger/15 text-danger border border-danger/30'
                             : (videoStatus?.status === 'QUEUED' || videoStatus?.status === 'PROCESSING')
                             ? 'bg-sky/15 text-sky border border-sky/30'
                             : 'bg-panel text-muted border border-line'
                         }`}>
-                          {videoStatus?.status || 'NOT_STARTED'}
+                          {VIDEO_STATUS_LABELS[videoStatus?.status || 'NOT_STARTED'] || videoStatus.status}
                         </span>
                       </div>
 
@@ -893,7 +881,7 @@ const AdminCourses = () => {
                         if (!isActive) return null
                         if (videoStatus?.running === false) {
                           return (
-                            <p className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                            <p className="text-xs text-orange-800 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
                               This run was interrupted (the server restarted). It resumes automatically shortly after the
                               server starts, or click Generate to continue now. Finished lessons are kept.
                             </p>
@@ -907,7 +895,7 @@ const AdminCourses = () => {
                                 style={{ width: `${Math.max(8, Math.min(100, Number(videoStatus?.progress || 10)))}%` }}
                               />
                             </div>
-                            <p className="text-[10px] text-muted">
+                            <p className="text-xs text-muted">
                               {videoStatus?.lessonsTotal
                                 ? (videoStatus.passesTotal > 1 ? `Step ${videoStatus.pass || 1} of ${videoStatus.passesTotal} (${(videoStatus.passLanguages || []).map((l) => String(l).toUpperCase()).join(', ')}) · ` : '')
                                   + `Lesson ${Math.min((videoStatus.lessonsDone || 0) + 1, videoStatus.lessonsTotal)} of ${videoStatus.lessonsTotal}`
@@ -921,13 +909,13 @@ const AdminCourses = () => {
                       })()}
 
                       {videoStatus?.error && (
-                        <p className="text-[11px] text-danger bg-danger/10 border border-danger/20 rounded-lg px-2.5 py-1.5">
+                        <p className="text-xs text-danger bg-danger/10 border border-danger/20 rounded-lg px-2.5 py-1.5">
                           {videoStatus.error}
                         </p>
                       )}
 
                       {Array.isArray(videoStatus?.failedLessons) && videoStatus.failedLessons.length > 0 && (
-                        <p className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                        <p className="text-xs text-orange-800 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
                           {videoStatus.failedLessons.length} lesson video(s) failed. Generate again to retry them.
                         </p>
                       )}
@@ -948,7 +936,7 @@ const AdminCourses = () => {
                             {Object.entries(byLang).map(([code, info]) => (
                               <span
                                 key={code}
-                                className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400"
+                                className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-xs font-bold text-ok"
                               >
                                 {code}: {info.count} lesson{info.count === 1 ? '' : 's'}
                                 {info.seconds > 0 ? ` · ${Math.round(info.seconds / 60)} min` : ''} ✓
@@ -967,9 +955,9 @@ const AdminCourses = () => {
                                 key={code}
                                 type="button"
                                 onClick={() => toggleVideoLanguage(code)}
-                                className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-bold border transition ${
+                                className={`cursor-pointer rounded-md px-2 py-0.5 text-xs font-bold border transition ${
                                   active
-                                    ? 'bg-orange/15 border-orange text-orange'
+                                    ? 'bg-orange/15 border-orange text-orange-700'
                                     : 'bg-panel border-line text-muted'
                                 }`}
                               >
@@ -982,7 +970,7 @@ const AdminCourses = () => {
                           <button
                             type="button"
                             onClick={() => setVideoDashboardCourseId(viewingCourse.id)}
-                            className="cursor-pointer rounded-lg border border-line bg-ink px-2.5 py-1 text-[11px] font-semibold text-fg hover:border-orange/50 transition"
+                            className="cursor-pointer rounded-lg border border-line bg-ink px-2.5 py-1 text-xs font-semibold text-fg hover:border-orange/50 transition"
                           >
                             Manage videos
                           </button>
@@ -990,7 +978,7 @@ const AdminCourses = () => {
                             <button
                               type="button"
                               onClick={handleDeleteVideos}
-                              className="cursor-pointer rounded-lg border border-danger/30 bg-danger/10 px-2.5 py-1 text-[11px] font-semibold text-danger hover:bg-danger/20 transition"
+                              className="cursor-pointer rounded-lg border border-danger/30 bg-danger/10 px-2.5 py-1 text-xs font-semibold text-danger hover:bg-danger/20 transition"
                             >
                               {videoStatus?.status === 'COMPLETED' ? 'Delete Videos' : 'Reset'}
                             </button>
@@ -999,11 +987,11 @@ const AdminCourses = () => {
                             type="button"
                             disabled={videoGenerating || Boolean(videoStatus?.active)}
                             onClick={handleGenerateVideos}
-                            className="cursor-pointer rounded-lg bg-orange px-3 py-1.5 text-[11px] font-semibold text-white hover:brightness-105 disabled:opacity-50 transition border-0"
+                            className="cursor-pointer rounded-lg bg-orange px-3 py-1.5 text-xs font-semibold text-navy hover:brightness-105 disabled:opacity-50 transition border-0"
                           >
                             {videoGenerating
                               ? 'Queuing...'
-                              : (videoStatus?.status === 'COMPLETED' ? 'Regenerate Lesson Videos' : 'Generate Lesson Videos')}
+                              : (videoStatus?.status === 'COMPLETED' ? 'Regenerate lesson videos' : 'Generate lesson videos')}
                           </button>
                         </div>
                       </div>
@@ -1015,7 +1003,6 @@ const AdminCourses = () => {
                         {lessons.map((l, idx) => (
                           <div key={idx} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-ink border border-line text-xs">
                             <span className="font-medium text-fg break-words min-w-0 flex-1">{idx + 1}. {l.title}</span>
-                            <span className="text-[10px] text-muted font-mono shrink-0 whitespace-nowrap">{formatLessonDuration(l, idx)}</span>
                           </div>
                         ))}
                       </div>
@@ -1025,7 +1012,7 @@ const AdminCourses = () => {
                           <div key={idx} className="p-3 rounded-lg bg-ink border border-line text-xs space-y-1">
                             <div className="flex justify-between font-bold text-fg">
                               <span className="break-words min-w-0 flex-1">Module {idx + 1}: {m.title}</span>
-                              <span className="text-muted text-[10px] shrink-0 whitespace-nowrap">{m.lessons ? `${m.lessons} Lessons • ` : ''}{m.duration && !m.duration.endsWith('88m') && m.duration !== `${m.lessons * 8}m` ? m.duration : `${Math.max(1, Math.round((m.lessons || 1) * 2.2))}m`}</span>
+                              <span className="text-muted text-xs shrink-0 whitespace-nowrap">{m.lessons ? `${m.lessons} lessons` : ''}</span>
                             </div>
                           </div>
                         ))}
@@ -1035,7 +1022,6 @@ const AdminCourses = () => {
                         {slides.map((s, idx) => (
                           <div key={idx} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-ink border border-line text-xs">
                             <span className="font-medium text-fg break-words min-w-0 flex-1">Slide {s.slideNumber || idx + 1}: {s.title || `Lesson ${idx + 1}`}</span>
-                            <span className="text-[10px] text-muted font-mono shrink-0 whitespace-nowrap">02:30</span>
                           </div>
                         ))}
                       </div>
@@ -1044,20 +1030,19 @@ const AdminCourses = () => {
                         {chunks.map((c, idx) => (
                           <div key={idx} className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-ink border border-line text-xs">
                             <span className="font-medium text-fg break-words min-w-0 flex-1">{idx + 1}. {c.concept || c.topic || `Topic ${idx + 1}`}</span>
-                            <span className="text-[10px] text-muted font-mono shrink-0 whitespace-nowrap">02:30</span>
                           </div>
                         ))}
                       </div>
                     ) : rawChunkCount > 0 ? (
                       <div className="p-3 rounded-lg bg-ink border border-line text-xs space-y-1">
                         <div className="flex justify-between font-bold text-fg">
-                          <span>AI Curriculum Active</span>
-                          <span className="text-muted text-[10px]">{rawChunkCount} Vector Chunks</span>
+                          <span>Document read</span>
+                          <span className="text-muted text-xs">{rawChunkCount} sections</span>
                         </div>
-                        <p className="text-[11px] text-muted">Knowledge vectors indexed and ready for interactive learning and assessment.</p>
+                        <p className="text-xs text-muted">The document is ready.</p>
                       </div>
                     ) : (
-                      <p className="text-xs text-muted italic">Curriculum is being prepared. Knowledge vectors and lessons will appear automatically once document processing completes.</p>
+                      <p className="text-xs text-muted italic">The lessons will appear here when the document has been read.</p>
                     )}
                     </div>
                   </div>

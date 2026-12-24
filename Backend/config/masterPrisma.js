@@ -28,7 +28,7 @@ try {
   }
 }
 
-function getMasterDbUrl() {
+export function getMasterDbUrl() {
   if (process.env.MASTER_DATABASE_URL) {
     return process.env.MASTER_DATABASE_URL;
   }

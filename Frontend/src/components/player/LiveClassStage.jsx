@@ -68,7 +68,7 @@ export default function LiveClassStage({
         {/* Header: lesson, beat dots, live badge */}
         <div className="shrink-0 flex items-center justify-between gap-3 pb-3 border-b border-slate-700/60">
           <div className="min-w-0">
-            <span className="text-[10px] font-bold text-[#ff8c21] uppercase tracking-wider block truncate">
+            <span className="text-xs font-bold text-orange-700 block truncate">
               {courseTitle ? `${courseTitle} • ` : ''}Live class
             </span>
             <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">{lessonTitle}</h3>
@@ -79,12 +79,12 @@ export default function LiveClassStage({
                 <span
                   key={i}
                   className={`h-2 rounded-full transition-all duration-500 ${
-                    i < beatIdx ? 'w-2 bg-[#ff8c21]/70' : i === beatIdx ? 'w-6 bg-[#ff8c21]' : 'w-2 bg-slate-600'
+                    i < beatIdx ? 'w-2 bg-orange/70' : i === beatIdx ? 'w-6 bg-orange' : 'w-2 bg-slate-600'
                   }`}
                 />
               ))}
             </div>
-            <span className={`flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+            <span className={`flex items-center gap-1.5 text-xs font-bold px-2 py-0.5 rounded-full border ${
               playing ? 'text-red-300 border-red-400/40 bg-red-500/10' : 'text-slate-300 border-slate-600 bg-slate-800'
             }`}>
               <span className={`h-1.5 w-1.5 rounded-full ${playing ? 'bg-red-400 lcs-dot' : 'bg-slate-400'}`} />
@@ -95,17 +95,17 @@ export default function LiveClassStage({
 
         {/* Beat progress */}
         <div className="shrink-0 h-1 bg-slate-800 rounded-full overflow-hidden mt-3">
-          <div className="h-full bg-[#ff8c21] transition-all duration-700 ease-out" style={{ width: `${Math.round(beatProgress * 100)}%` }} />
+          <div className="h-full bg-orange transition-all duration-700 ease-out" style={{ width: `${Math.round(beatProgress * 100)}%` }} />
         </div>
 
         {/* Board */}
         <div className={`flex-1 min-h-0 overflow-y-auto no-scrollbar mt-4 pr-1 ${sourceSlide?.image ? 'pb-24 sm:pb-28' : ''}`}>
           <div key={`beat-${beatIdx}`} className="lcs-slide-in">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+            <span className="text-xs font-semibold text-slate-400">
               Part {beatIdx + 1} of {beats.length}{beat.topic_heading && beat.topic_heading !== headline ? ` • ${beat.topic_heading}` : ''}
             </span>
-            <h2 className="mt-1 text-xl sm:text-2xl lg:text-3xl font-extrabold leading-tight text-white">{headline}</h2>
-            <div className="mt-3 h-1 w-16 rounded-full bg-[#ff8c21]" />
+            <h2 className="mt-1 text-xl sm:text-2xl lg:text-3xl font-bold leading-tight text-white">{headline}</h2>
+            <div className="mt-3 h-1 w-16 rounded-full bg-orange" />
           </div>
 
           {!inCheck && (
@@ -116,11 +116,11 @@ export default function LiveClassStage({
                   <li
                     key={`${beatIdx}-${i}`}
                     className={`lcs-slide-in flex items-start gap-3 rounded-xl border px-3 py-2.5 transition-colors duration-500 ${
-                      current ? 'border-[#ff8c21]/60 bg-[#ff8c21]/10' : 'border-slate-700/50 bg-slate-800/40'
+                      current ? 'border-orange/60 bg-orange/10' : 'border-slate-700/50 bg-slate-800/40'
                     }`}
                   >
-                    <span className={`mt-0.5 h-5 w-5 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold ${
-                      current ? 'bg-[#ff8c21] text-slate-900' : 'bg-slate-700 text-[#ff8c21]'
+                    <span className={`mt-0.5 h-5 w-5 shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${
+                      current ? 'bg-orange text-slate-900' : 'bg-slate-700 text-orange-700'
                     }`}>
                       {current ? '▸' : '✓'}
                     </span>
@@ -133,14 +133,13 @@ export default function LiveClassStage({
 
           {showTip && !inCheck && (
             <div key={`tip-${beatIdx}`} className="lcs-pop mt-5 flex items-start gap-3 rounded-xl border border-amber-400/40 bg-amber-400/10 px-3 py-2.5">
-              <span className="text-lg leading-none">💡</span>
               <p className="text-sm sm:text-base text-amber-100 leading-snug">{slide.callout_tip}</p>
             </div>
           )}
 
           {inCheck && question && (
-            <div key={`check-${beatIdx}`} className="lcs-pop mt-6 rounded-2xl border-2 border-[#ff8c21]/60 bg-[#ff8c21]/10 p-4 sm:p-5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#ff8c21]">Quick check</span>
+            <div key={`check-${beatIdx}`} className="lcs-pop mt-6 rounded-2xl border-2 border-orange/60 bg-orange/10 p-4 sm:p-5">
+              <span className="text-xs font-bold text-orange-700">Quick check</span>
               <p className="mt-1 text-lg sm:text-xl font-bold text-white leading-snug">{question}</p>
 
               {checkState?.answer && (
@@ -162,14 +161,14 @@ export default function LiveClassStage({
                     : checkState.correct === 'partly' ? 'border-amber-400/50 bg-amber-500/10 text-amber-100'
                     : 'border-sky-400/50 bg-sky-500/10 text-sky-100'
                 }`}>
-                  {checkState.correct === 'yes' ? '✅ ' : checkState.correct === 'partly' ? '👍 ' : '💬 '}{checkState.feedback}
+                  {checkState.correct === 'yes' ? 'Correct. ' : checkState.correct === 'partly' ? 'Partly right. ' : ''}{checkState.feedback}
                 </div>
               )}
 
               {checkState && !checkState.answer && (
                 <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <span className="lcs-pulse inline-flex items-center gap-2 rounded-full bg-[#ff8c21] text-slate-900 text-xs font-bold px-3 py-1.5">
-                    🎙️ Say your answer, or type it in the chat
+                  <span className="lcs-pulse inline-flex items-center gap-2 rounded-full bg-orange text-slate-900 text-xs font-bold px-3 py-1.5">
+                    Say your answer, or type it in the chat
                   </span>
                   {onSkipCheck && (
                     <button
@@ -191,11 +190,11 @@ export default function LiveClassStage({
           <button
             type="button"
             onClick={onOpenSourceSlide}
-            className="absolute bottom-3 right-3 w-28 sm:w-36 rounded-lg overflow-hidden border border-slate-600 shadow-xl bg-slate-900 hover:border-[#ff8c21]/70 transition-colors cursor-zoom-in group"
+            className="absolute bottom-3 right-3 w-28 sm:w-36 rounded-lg overflow-hidden border border-slate-600 shadow-xl bg-slate-900 hover:border-orange/70 transition-colors cursor-zoom-in group"
             title="Open the original slide"
           >
             <img src={sourceSlide.image} alt={sourceSlide.label || 'Original slide'} className="w-full h-auto object-contain" />
-            <span className="block text-[9px] text-slate-300 bg-slate-900/90 px-1.5 py-0.5 truncate group-hover:text-white">
+            <span className="block text-xs text-slate-300 bg-slate-900/90 px-1.5 py-0.5 truncate group-hover:text-white">
               {sourceSlide.label || 'Original slide'}
             </span>
           </button>
@@ -213,8 +212,8 @@ export function VideoCheckOverlay({ checkState, tutorName = 'ARIA', onSkip, seco
   return (
     <div className="absolute inset-x-3 bottom-14 z-20 flex justify-center pointer-events-none">
       <style>{STAGE_STYLES}</style>
-      <div className="lcs-pop pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-[#ff8c21]/60 bg-slate-900/95 backdrop-blur-md p-4 shadow-2xl text-white">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#ff8c21]">Quick check</span>
+      <div className="lcs-pop pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-orange/60 bg-slate-900/95 p-4 shadow-2xl text-white">
+        <span className="text-xs font-bold text-orange-700">Quick check</span>
         <p className="mt-1 text-base sm:text-lg font-bold leading-snug">{checkState.question}</p>
         {checkState.answer && (
           <p className="mt-2 text-sm text-slate-300"><span className="font-semibold text-slate-200">Your answer:</span> {checkState.answer}</p>
@@ -228,13 +227,13 @@ export function VideoCheckOverlay({ checkState, tutorName = 'ARIA', onSkip, seco
               : checkState.correct === 'partly' ? 'border-amber-400/50 bg-amber-500/10 text-amber-100'
               : 'border-sky-400/50 bg-sky-500/10 text-sky-100'
           }`}>
-            {checkState.correct === 'yes' ? '✅ ' : checkState.correct === 'partly' ? '👍 ' : '💬 '}{checkState.feedback}
+            {checkState.correct === 'yes' ? 'Correct. ' : checkState.correct === 'partly' ? 'Partly right. ' : ''}{checkState.feedback}
           </div>
         )}
         {!checkState.answer && (
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <span className="lcs-pulse inline-flex items-center gap-2 rounded-full bg-[#ff8c21] text-slate-900 text-xs font-bold px-3 py-1.5">
-              🎙️ Say your answer, or type it in the chat
+            <span className="lcs-pulse inline-flex items-center gap-2 rounded-full bg-orange text-slate-900 text-xs font-bold px-3 py-1.5">
+              Say your answer, or type it in the chat
             </span>
             {onSkip && (
               <button type="button" onClick={onSkip} className="text-xs font-semibold text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer">
@@ -242,7 +241,7 @@ export function VideoCheckOverlay({ checkState, tutorName = 'ARIA', onSkip, seco
               </button>
             )}
             {secondsLeft != null && (
-              <span className="text-xs text-slate-400 tabular-nums">The video goes on in {secondsLeft}s</span>
+              <span className="text-xs text-slate-400">The video goes on in {secondsLeft}s</span>
             )}
           </div>
         )}

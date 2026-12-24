@@ -23,6 +23,7 @@ import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
 import { cleanUnsupportedWords, stripSlidePlaceholders, isBinaryNoiseText, isPlaceholderTitle } from '../utils/contentQuality.js';
 import { getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
 import aiConfig, { openAiReady } from '../config/aiConfig.js';
+import { QUIZ_PASS_MARK, markQuiz, quizFile, readSavedQuiz, savedLessonQuiz } from '../services/lessonQuiz.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
 import { publicErrorMessage } from '../utils/publicError.js';
 
@@ -32,6 +33,7 @@ const router = express.Router();
 const companyCourse = [authenticateToken, requireCompanyCourse];
 const upload = multer({
   storage: multer.memoryStorage(),
+  limits: { fileSize: aiConfig.uploads.voiceMaxBytes },
 });
 const courseTempDir = path.join(
   process.cwd(),
@@ -54,6 +56,7 @@ const courseUpload = multer({
       cb(null, uniqueName);
     },
   }),
+  limits: { fileSize: aiConfig.uploads.documentMaxBytes },
 });
 /**
  * Extracts text and segmented pages/slides from any supported document format.
@@ -79,7 +82,7 @@ function generateSlideSvg({ slideNumber, totalSlides = 1, title = '', headings =
   const rawBullets = Array.isArray(bulletPoints) ? bulletPoints : [];
   const rawParas = Array.isArray(paragraphs) ? paragraphs : [];
   const items = rawBullets.length > 0
-    ? rawBullets.slice(0, 6).map(b => escapeXml(String(b).replace(/^[-*•▸\d.]+\s*/, '').trim()))
+    ? rawBullets.slice(0, 6).map(b => escapeXml(String(b).replace(/^(?:[*•▸\s]|-(?!\d)|\d+[.)]\s)+/, '').trim()))
     : rawParas.slice(0, 5).map(p => escapeXml(String(p).trim()));
 
   let contentY = 220;
@@ -227,7 +230,7 @@ async function processCourseDocumentInBackground({
       } else if (normalizedSlides.length > 0) {
         baseCurriculum = aiService._groupSlidesIntoLessons(normalizedSlides, fileObj.originalname);
       } else if (doc.text && doc.text.trim().length > 0) {
-        baseCurriculum = aiService._getMockCourse(fileObj.originalname, doc.text, {
+        baseCurriculum = aiService.courseFromHeadings(fileObj.originalname, doc.text, {
           fileType: doc.fileType || fileType,
           slides: normalizedSlides,
           pages: normalizedPages,
@@ -404,7 +407,7 @@ async function processCourseDocumentInBackground({
       if (!fallbackCurriculum) {
         fallbackCurriculum = slides.length > 0
           ? aiService._groupSlidesIntoLessons(slides, fileObj.originalname)
-          : aiService._getMockCourse(fileObj.originalname, textContent, docResult);
+          : aiService.courseFromHeadings(fileObj.originalname, textContent, docResult);
       }
 
       const fileStemFb = fileObj.originalname.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ').trim().toLowerCase();
@@ -509,17 +512,17 @@ async function processCourseDocumentInBackground({
 
 // Lesson videos are narrated with the company's ARIA voice gender, like the course player.
 // Companies without a setting get VIDEO_VOICE_GENDER.
-async function resolveCompanyVoiceGender(tenantCode) {
+export async function resolveCompanyVoiceGender(tenantCode) {
   const fallback = aiConfig.video.voiceGender;
-  if (!tenantCode) return fallback;
   try {
-    const company = await masterPrisma.company.findFirst({
-      where: { OR: [{ slug: tenantCode }, { id: tenantCode }] },
+    const company = await masterPrisma.company.findUnique({
+      where: { code: String(tenantCode || 'default').toLowerCase() },
       select: { aiVoiceGender: true },
     });
     const gender = String(company?.aiVoiceGender || '').toLowerCase();
     return gender === 'male' || gender === 'female' ? gender : fallback;
-  } catch {
+  } catch (err) {
+    console.warn(`[VideoGen] Voice setting of ${tenantCode || 'default'} not read, using ${fallback}:`, err.message);
     return fallback;
   }
 }
@@ -967,19 +970,11 @@ router.delete('/:id/videos', authenticateToken, requireRole(['ADMIN']), async (r
     const curr = typeof course.curriculum === 'string'
       ? JSON.parse(course.curriculum)
       : (course.curriculum || {});
-    videoGenerationService.cancelCoursePoll(course.id, { engineJobId: curr.videoGeneration?.currentJobId });
     const jobId = curr.videoGeneration?.jobId;
     if (jobId) {
       videoGenerationService.deleteJob(jobId).catch(() => {});
     }
-
-    // Stop a run held by another backend too, and drop the video records with the files.
-    try {
-      await videoJobStore.cancelRuns(targetPrisma, course.id, 'Videos deleted by an admin');
-      await videoJobStore.deleteCourseVideoRecords(targetPrisma, course.id);
-    } catch (recordErr) {
-      console.warn('[VideoGen] Video records not removed:', recordErr.message);
-    }
+    await dropCourseVideos(targetPrisma, course, 'Videos deleted by an admin');
 
     const videosDir = videoGenerationService.getCourseVideosDir(course.id);
     if (fs.existsSync(videosDir)) {
@@ -1406,33 +1401,18 @@ router.post('/manual', authenticateToken, requireRole(['ADMIN']), async (req, re
 
     let curriculumObj = curriculum;
     if (!curriculumObj || typeof curriculumObj !== 'object') {
+      // Lessons come from what the admin wrote; a short description is one lesson.
+      const planned = await aiService.planCourse({ title: trimmedTitle, fileName: trimmedTitle, text: trimmedDesc })
+        .catch((err) => {
+          console.warn('[Manual Course] Lesson planning failed:', err.message);
+          return null;
+        });
       curriculumObj = {
+        ...(planned || aiService.courseFromHeadings(trimmedTitle, trimmedDesc)),
         title: trimmedTitle,
         description: trimmedDesc,
         category: category || 'General',
         level: level || 'Intermediate',
-        curriculum: [
-          { title: `${trimmedTitle} Fundamentals`, lessons: 2, duration: '15m', locked: false },
-          { title: `${trimmedTitle} Practical Application`, lessons: 2, duration: '20m', locked: true }
-        ],
-        lessons: [
-          { id: 1, chapterId: 1, chapterTitle: `${trimmedTitle} Fundamentals`, moduleId: 1, moduleTitle: `${trimmedTitle} Fundamentals`, title: `${trimmedTitle} Essentials`, duration: '07:30', status: 'active' },
-          { id: 2, chapterId: 1, chapterTitle: `${trimmedTitle} Fundamentals`, moduleId: 1, moduleTitle: `${trimmedTitle} Fundamentals`, title: 'Core Operating Guidelines', duration: '08:15', status: 'locked' },
-          { id: 3, chapterId: 2, chapterTitle: `${trimmedTitle} Practical Application`, moduleId: 2, moduleTitle: `${trimmedTitle} Practical Application`, title: 'Practical Execution & Safety Checks', duration: '09:45', status: 'locked' },
-          { id: 4, chapterId: 2, chapterTitle: `${trimmedTitle} Practical Application`, moduleId: 2, moduleTitle: `${trimmedTitle} Practical Application`, title: 'Operational Review & Verification', duration: '08:30', status: 'locked' }
-        ],
-        quiz: [
-          {
-            question: `What is the primary focus of "${trimmedTitle}"?`,
-            options: [
-              trimmedDesc.slice(0, 60) + '...',
-              'General computing concepts',
-              'Advanced theoretical research',
-              'System maintenance'
-            ],
-            answerIndex: 0
-          }
-        ]
       };
     } else {
       curriculumObj.title = trimmedTitle;
@@ -1522,8 +1502,20 @@ export async function findCompanyCourse(courseId, companyPrisma, include = null)
   return { course, targetPrisma };
 }
 
+/** Stop a course's video run, here and on any other backend, and remove its video records. */
+async function dropCourseVideos(targetPrisma, course, reason) {
+  const curr = typeof course.curriculum === 'string' ? JSON.parse(course.curriculum) : (course.curriculum || {});
+  videoGenerationService.cancelCoursePoll(course.id, { engineJobId: curr.videoGeneration?.currentJobId });
+  try {
+    await videoJobStore.cancelRuns(targetPrisma, course.id, reason);
+    await videoJobStore.deleteCourseVideoRecords(targetPrisma, course.id);
+  } catch (recordErr) {
+    console.warn('[VideoGen] Video records not removed:', recordErr.message);
+  }
+}
+
 /** Admins may open every course of their company; learners only courses assigned to them. */
-async function checkCourseAccess(req, courseId) {
+export async function checkCourseAccess(req, courseId) {
   const role = String(req.user?.role || '').toUpperCase();
   if (['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN'].includes(role)) return true;
 
@@ -2429,9 +2421,7 @@ function synthesizeLessonFromDbChunks(lessonTitle, chunks, courseTitle = '', mat
     }) || chunks[0];
   }
 
-  if (!targetChunk) {
-    return `### 💡 ${lessonTitle}\nIn this lesson, we study the core operational standards, protocols, and safety practices for ${lessonTitle}.\n\n#### 🎯 Key Protocols\n- Follow all standard operational procedures.\n- Verify all safety requirements before beginning tasks.\n\n#### 📌 Key Takeaways\n- Strict adherence to guidelines prevents errors and ensures safety.`;
-  }
+  if (!targetChunk) return '';
 
   const concept = targetChunk.concept || lessonTitle;
   const topic = targetChunk.topic || matchingLesson?.chapterTitle || matchingLesson?.moduleTitle || courseTitle;
@@ -2476,25 +2466,22 @@ function synthesizeLessonFromDbChunks(lessonTitle, chunks, courseTitle = '', mat
     .filter(kp => kp.length > 5 && !isBinaryNoiseText(kp));
 
   const sections = [];
-  let summary = cleanUnsupportedWords(stripSlidePlaceholders(targetChunk.semanticSummary || `In this lesson, we study the core standards, operational requirements, and protocols for ${concept}.`))
+  let summary = cleanUnsupportedWords(stripSlidePlaceholders(targetChunk.semanticSummary || ''))
     .replace(/---+\s*Slide\s*\d+[^-\n]*---*/gi, '')
     .replace(/Slide\s*\d+:\s*/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  sections.push(`### 💡 ${concept}\n${summary}`);
+  if (!summary && !cleanContentText && !keyPoints.length) return '';
+  sections.push(`### ${concept}\n${summary}`.trim());
 
   if (cleanContentText && cleanContentText.length > 15) {
-    sections.push(`#### 🎯 Operational Principles & Standards\n${cleanContentText}`);
+    sections.push(cleanContentText);
   }
 
   if (Array.isArray(keyPoints) && keyPoints.length > 0) {
-    sections.push(`#### 📋 Key Action Items & Protocols\n${keyPoints.map(kp => `- ${kp}`).join('\n')}`);
+    sections.push(`${keyPoints.map(kp => `- ${kp}`).join('\n')}`);
   }
-
-  sections.push(`#### ⚠️ Safety & Operational Compliance\n- Apply verified protocols for ${concept} systematically in your daily tasks.\n- Adhere strictly to equipment operation limits and safety boundaries.\n- Report any non-conformances, hazards, or equipment defects immediately.`);
-
-  sections.push(`#### 📌 Key Takeaways\n- **Safety & Discipline:** Consistent execution of ${concept} standards prevents incidents and ensures reliable operations.\n- **Quality:** Maintaining verified practices eliminates defects and ensures operational excellence.`);
 
   return sections.join('\n\n');
 }
@@ -2732,7 +2719,7 @@ async function explainLessonHandler(req, res) {
           page_or_slide_number: matchingLesson.sourceSlides?.[0] || matchingLesson.id || 1,
           key_points: (matchingLesson.key_points || []).map(stripSlidePlaceholders),
           safety_warnings: (matchingLesson.safety_warnings || []).map(stripSlidePlaceholders),
-          suggested_next_transition: 'Proceed to the next section when ready.',
+          suggested_next_transition: '',
           visuals: matchingLesson.visuals || [],
           sourceSlides: matchingLesson.sourceSlides || [],
           beats: matchingLesson.lectureBeats?.[targetLangInfo.code] || null,
@@ -2788,7 +2775,7 @@ async function explainLessonHandler(req, res) {
         page_or_slide_number: matchingLesson?.sourceSlides?.[0] || 1,
         key_points: (matchingLesson?.key_points || []).map(stripSlidePlaceholders),
         safety_warnings: (matchingLesson?.safety_warnings || []).map(stripSlidePlaceholders),
-        suggested_next_transition: 'Proceed to the next section when ready.',
+        suggested_next_transition: '',
         visuals: matchingLesson?.visuals || [],
         sourceSlides: matchingLesson?.sourceSlides || [],
         chunks: translatedLesson.chunks.map(c => ({
@@ -2835,7 +2822,7 @@ async function explainLessonHandler(req, res) {
     // Synthesize structured blackboard lesson notes using the AI Teacher Engine
     let explanation;
     let lectureBeats = null;
-    let usedMockFallback = false;
+    let servedSourceText = false; // the model was unreachable: the lesson's own text is shown instead
     let aiGenerationSucceeded = false;
     // Source of the lecture: the lesson's own slides, in order (the whole lesson, nothing cut).
     // Only a lesson without slides falls back to the closest document chunk found by search.
@@ -2883,6 +2870,11 @@ async function explainLessonHandler(req, res) {
       hasImagesWithoutText: hasImagesWithoutText && visualDescriptions.length === 0
     };
 
+    // Nothing to teach from: the model would have to make the lesson up.
+    if (sourceScript.trim().length < 20) {
+      return res.status(422).json({ error: 'This lesson has no readable text in the uploaded file.' });
+    }
+
     let lectureTimer;
     try {
       // Long lessons are written in several model calls, each of which may be asked again once.
@@ -2920,18 +2912,16 @@ async function explainLessonHandler(req, res) {
       aiGenerationSucceeded = Boolean(explanation && explanation.trim().length >= 50 && finalAudit.passesAudit);
     } catch (lectureErr) {
       console.warn(`[PERF:LLM_END] AI teacher engine fallback triggered for ${targetLanguage}:`, lectureErr.message);
-      usedMockFallback = true;
+      servedSourceText = true;
       aiGenerationSucceeded = false;
-      explanation = sourceScript.length > 50
-        ? sourceScript
-        : aiService._getMockExplanation(effectiveLessonTitle, targetLanguage);
+      explanation = sourceScript;
     } finally {
       if (lectureTimer) clearTimeout(lectureTimer);
     }
 
     if (
       targetLangInfo.code !== 'en' &&
-      (usedMockFallback || !textMatchesLanguage(explanation, targetLangInfo.code))
+      (servedSourceText || !textMatchesLanguage(explanation, targetLangInfo.code))
     ) {
       // Never serve untranslated English text as a non-English explanation for TTS
       return res.status(503).json({
@@ -2943,8 +2933,10 @@ async function explainLessonHandler(req, res) {
     }
 
     if (!explanation || explanation.length < 50) {
-      usedMockFallback = true;
-      explanation = aiService._getMockExplanation(effectiveLessonTitle, targetLanguage);
+      return res.status(503).json({
+        error: 'This lesson could not be prepared right now. Please try again in a moment.',
+        title: stripSlidePlaceholders(effectiveLessonTitle) || effectiveLessonTitle,
+      });
     }
 
     explanation = String(explanation)
@@ -2953,8 +2945,8 @@ async function explainLessonHandler(req, res) {
       .filter(Boolean)
       .join('\n');
 
-    // 3. PERSISTENCE: Only persist genuine source-grounded explanations (never persist generic mock templates!)
-    if (!usedMockFallback) {
+    // 3. PERSISTENCE: Only persist genuine source-grounded explanations (never the raw source text)
+    if (!servedSourceText) {
       try {
         // Re-read just before saving: generating took a while, and the curriculum read at the
         // start is stale (a video run saves its progress and new lesson videos into it meanwhile).
@@ -3002,7 +2994,7 @@ async function explainLessonHandler(req, res) {
       page_or_slide_number: matchingLesson?.sourceSlides?.[0] || 1,
       key_points: matchingLesson?.key_points || [],
       safety_warnings: matchingLesson?.safety_warnings || [],
-      suggested_next_transition: 'Proceed to the next section when ready.',
+      suggested_next_transition: '',
       visuals: uniqueVisuals,
       sourceSlides: matchingLesson?.sourceSlides || [],
       beats: lectureBeats,
@@ -3026,7 +3018,6 @@ function isRawSlideBulletNoise(text) {
   if (
     lower.includes('[visual content') ||
     lower.includes('full slide presentation') ||
-    lower.includes('natsteel natsteel') ||
     lower.includes('--- slide') ||
     lower.includes('[speaker notes') ||
     /[=]\s*n\s*@\s*\\\s*qi/i.test(text) ||
@@ -3168,17 +3159,18 @@ router.post('/:id/page/:pageNum/explain', ...companyCourse, async (req, res) => 
       ]);
     } catch (llmErr) {
       console.warn(`[ExplainPage] LLM notice for slide ${pageNum} (${targetLangInfo.name}):`, llmErr.message);
-      const fallbackText = targetLangInfo.code === 'en' && cleanFullContent.length > 30
-        ? cleanFullContent
-        : aiService._getMockExplanation(title, targetLangInfo.name);
+      // Only the page's own text may stand in for the teacher, and only in its own language.
+      if (targetLangInfo.code !== 'en' || cleanFullContent.length <= 30) {
+        return res.status(503).json({ error: 'This page could not be explained right now. Please try again in a moment.' });
+      }
       structured = {
         page_or_slide_number: pageNum,
         title: stripSlidePlaceholders(title) || `Slide ${pageNum}`,
-        spoken_explanation: fallbackText,
-        explanation: fallbackText,
+        spoken_explanation: cleanFullContent,
+        explanation: cleanFullContent,
         key_points: cleanBullets.slice(0, 3),
-        safety_warnings: [`Follow standard safety guidelines for ${title}`],
-        suggested_next_transition: 'Let us proceed to the next section.',
+        safety_warnings: [],
+        suggested_next_transition: '',
         isAiTaught: false
       };
     } finally {
@@ -3188,19 +3180,16 @@ router.post('/:id/page/:pageNum/explain', ...companyCourse, async (req, res) => 
     // Save into curriculum DB record ONLY when genuine AI teacher output succeeded
     try {
       if (targetSlide && structured?.isAiTaught === true) {
-        if (!targetSlide.explanations) targetSlide.explanations = {};
-        targetSlide.isAiTaught = true;
-        targetSlide.explanations[targetLangInfo.code] = structured.spoken_explanation || structured.explanation;
+        // The copy read at the start is stale by now: change only this slide in the latest one.
         const targetPrisma = req.prisma || prisma;
-        // The copy read at the start is stale: keep the latest video run state (progress and
-        // published lesson videos) instead of writing the old one back.
         const fresh = await targetPrisma.course.findUnique({ where: { id: course.id }, select: { curriculum: true } });
         const freshCurr = typeof fresh?.curriculum === 'string' ? JSON.parse(fresh.curriculum) : (fresh?.curriculum || {});
-        const toSave = freshCurr.videoGeneration ? { ...curriculum, videoGeneration: freshCurr.videoGeneration } : curriculum;
-        await targetPrisma.course.update({
-          where: { id: course.id },
-          data: { curriculum: toSave }
-        });
+        const slide = (freshCurr.slides || []).find(s => s.slideNumber === pageNum || s.sourceSlide === pageNum);
+        if (slide) {
+          slide.isAiTaught = true;
+          slide.explanations = { ...slide.explanations, [targetLangInfo.code]: structured.spoken_explanation || structured.explanation };
+          await targetPrisma.course.update({ where: { id: course.id }, data: { curriculum: freshCurr } });
+        }
       }
     } catch (saveErr) {
       console.warn('[ExplainPage] Notice on persisting slide cache:', saveErr.message);
@@ -3218,10 +3207,40 @@ router.post('/:id/page/:pageNum/explain', ...companyCourse, async (req, res) => 
   }
 });
 
+/**
+ * What a lesson's quiz is written from: its own slides or sections; else the closest parts of the
+ * course found in this company's database; else the document's text. Empty when there is nothing to ask about.
+ */
+async function lessonQuizText(targetPrisma, course, curriculum, lesson) {
+  const own = buildLessonSlideSource(lesson, Array.isArray(curriculum.slides) ? curriculum.slides : []).text;
+  if (own.length >= 40) return own;
+  const chunks = await vectorChunkService.querySimilarChunks(targetPrisma, course.id, lesson.title, 5, {
+    lessonTitle: lesson.title,
+    topicFilter: lesson.title
+  }).catch((err) => {
+    console.warn('[Quiz] Course search failed:', err.message);
+    return [];
+  });
+  const text = chunks.map((c) => c.text).filter(Boolean).join('\n\n') || course.fileText || '';
+  return text.trim().length >= 40 ? text : '';
+}
+
+/** The course's lessons as the player shows them, with text ids. */
+function courseLessons(course) {
+  const curriculum = synchronizeCurriculumStructure(typeof course.curriculum === 'string' ? JSON.parse(course.curriculum) : course.curriculum, course.title);
+  return { curriculum, lessons: (curriculum.lessons || []).map((l, i) => ({ ...l, id: String(l.id ?? i + 1) })) };
+}
+
+/** The player asks the chapter's quiz after its last lesson; the lessons before it only have to be watched. */
+export function endsChapter(lessons, index, courseTitle) {
+  const chapter = (l) => cleanUnsupportedWords(l.moduleTitle || l.chapterTitle, courseTitle);
+  return index === lessons.length - 1 || chapter(lessons[index]) !== chapter(lessons[index + 1]);
+}
+
 // 4b. Generate AI Assessment Quiz for a specific lesson/chapter using RAG Vector DB
 router.post('/:id/lessons/:lessonId/quiz', ...companyCourse, async (req, res) => {
   try {
-    const { course } = await findCompanyCourse(req.params.id, req.prisma);
+    const { course, targetPrisma } = await findCompanyCourse(req.params.id, req.prisma);
 
     const { lessonTitle, language } = req.body;
     if (!lessonTitle) {
@@ -3230,39 +3249,24 @@ router.post('/:id/lessons/:lessonId/quiz', ...companyCourse, async (req, res) =>
 
     const targetLangInfo = resolveLanguageInfo(language || req.user?.preferredLanguage);
     const targetLanguage = targetLangInfo.name;
-    console.log(`[RAG Quiz Query] Target Language: "${targetLanguage}" (${targetLangInfo.code}), Lesson: "${lessonTitle}" (Course ID: ${course.id})`);
 
-    // Retrieve semantically relevant context chunks from PostgreSQL pgvector for this specific chapter
-    let chunks = [];
-    try {
-      chunks = await vectorChunkService.querySimilarChunks(prisma, course.id, lessonTitle, 5, {
-        lessonTitle,
-        topicFilter: lessonTitle
-      });
-      console.log(`[pgvector Quiz Query] Retrieved ${chunks.length} chunks from pgvector for quiz.`);
-    } catch (e) {
-      console.warn(`[pgvector Quiz Query] pgvector query failed:`, e.message);
-    }
+    const { curriculum, lessons } = courseLessons(course);
+    const lesson = lessons.find((l) => l.id === String(req.params.lessonId)) || lessons.find((l) => l.title === lessonTitle);
+    if (!lesson) return res.status(404).json({ error: 'Lesson not found.' });
 
-    const contextText = chunks.length > 0
-      ? chunks.map(c => {
-        const src = c.source_slides?.length
-          ? `Slides ${c.source_slides.join(', ')}`
-          : `Page ${c.page_number || 1}${c.source_section ? ` - ${c.source_section}` : ''}`;
-        const conceptTag = c.concept ? `[Concept: ${c.concept}]` : '';
-        return `${conceptTag} (${src})\n${c.text}`;
-      }).join('\n\n')
-      : (course.fileText || '').slice(0, 15000);
+    const source = await lessonQuizText(targetPrisma, course, curriculum, lesson);
+    if (!source) return res.json({ quiz: [], noQuiz: true });
 
-    // Call AI Service to generate multiple-choice questions for this chapter in preferred language
-    const quiz = await aiService.generateLessonQuiz(course.title, lessonTitle, contextText, targetLanguage, {
-      signal: req.abortController?.signal,
-      timeoutMs: aiConfig.jsonTimeoutMs
-    });
-    res.json({ quiz, language: targetLangInfo });
+    // No abort signal: the quiz is saved for everyone, also when the person who asked first leaves.
+    const quiz = await savedLessonQuiz(
+      quizFile(course.id, lesson.id, targetLangInfo.code),
+      source,
+      () => aiService.generateLessonQuiz(course.title, lesson.title, source, targetLanguage, { timeoutMs: aiConfig.jsonTimeoutMs })
+    );
+    res.json({ quiz, passMark: QUIZ_PASS_MARK, language: targetLangInfo });
   } catch (error) {
     console.error('Failed to generate chapter assessment quiz:', error);
-    res.status(500).json({ error: 'Failed to generate chapter assessment quiz.' });
+    res.status(503).json({ error: 'The questions could not be written right now. Please try again in a moment.' });
   }
 });
 
@@ -3313,67 +3317,45 @@ router.get('/:id/progress', authenticateToken, async (req, res) => {
 });
 
 // 4d. Save/Update Student Course Progress
-router.post('/:id/progress', authenticateToken, async (req, res) => {
+// The browser reports watched lessons and quiz answers; what is finished is decided here.
+router.post('/:id/progress', ...companyCourse, async (req, res) => {
   try {
     const userId = req.user.id || req.user.userId;
     const courseId = req.params.id;
+    const { completedLessonId, completedLessonIds, quiz } = req.body;
 
-    const hasAccess = await checkCourseAccess(req, courseId);
-    if (!hasAccess) {
-      return res.status(403).json({ error: 'Access denied. You are not assigned to this course.' });
-    }
-
-    const { completedLessonId, completedLessonIds, progress, completed } = req.body;
-
-    const targetPrisma = req.prisma || prisma;
+    const { course, targetPrisma } = await findCompanyCourse(courseId, req.prisma);
+    const { curriculum, lessons } = courseLessons(course);
     const existing = await targetPrisma.courseProgress.findFirst({
       where: { userId, courseId }
     });
 
-    let currentCompleted = [];
-    if (existing?.completedLessonIds) {
-      try {
-        const parsed = typeof existing.completedLessonIds === 'string'
-          ? JSON.parse(existing.completedLessonIds)
-          : existing.completedLessonIds;
-        if (Array.isArray(parsed)) {
-          currentCompleted = parsed.filter(id => id !== null && id !== undefined).map(String);
-        }
-      } catch (e) {
-        currentCompleted = [];
+    let stored = existing?.completedLessonIds;
+    if (typeof stored === 'string') {
+      try { stored = JSON.parse(stored); } catch (_) { stored = []; }
+    }
+    const done = new Set((Array.isArray(stored) ? stored : []).filter(id => id !== null && id !== undefined).map(String));
+
+    let result = null;
+    if (quiz) {
+      const lesson = lessons.find((l) => l.id === String(completedLessonId));
+      const saved = lesson && readSavedQuiz(quizFile(courseId, lesson.id, resolveLanguageInfo(quiz.language).code));
+      if (!saved) return res.status(409).json({ error: 'These questions have changed. Please start the quiz again.' });
+      result = markQuiz(saved.quiz, quiz.answers);
+      if (result.passed) done.add(lesson.id);
+    } else {
+      const reported = new Set([completedLessonId, ...(Array.isArray(completedLessonIds) ? completedLessonIds : [])].map(String));
+      for (const [index, lesson] of lessons.entries()) {
+        if (!reported.has(lesson.id) || done.has(lesson.id)) continue;
+        if (endsChapter(lessons, index, course.title) && await lessonQuizText(targetPrisma, course, curriculum, lesson)) continue;
+        done.add(lesson.id);
       }
     }
 
-    const completedSet = new Set(currentCompleted);
-    if (completedLessonId !== undefined && completedLessonId !== null) {
-      completedSet.add(String(completedLessonId));
-    }
-    if (Array.isArray(completedLessonIds)) {
-      completedLessonIds.forEach(id => {
-        if (id !== null && id !== undefined) {
-          completedSet.add(String(id));
-        }
-      });
-    }
-
-    const finalCompleted = Array.from(completedSet);
-
-    // Get total lessons count for this course to calculate accurate progress
-    let totalLessons = 5;
-    try {
-      const courseRecord = await targetPrisma.course.findUnique({ where: { id: courseId } });
-      if (courseRecord && courseRecord.curriculum) {
-        const curr = typeof courseRecord.curriculum === 'string' ? JSON.parse(courseRecord.curriculum) : courseRecord.curriculum;
-        if (Array.isArray(curr.lessons) && curr.lessons.length > 0) {
-          totalLessons = curr.lessons.length;
-        } else if (Array.isArray(curr.curriculum) && curr.curriculum.length > 0) {
-          totalLessons = curr.curriculum.length;
-        }
-      }
-    } catch (e) { }
-
-    const calcProgress = Math.min(100, Math.max(0, progress !== undefined ? progress : Math.round((finalCompleted.length / totalLessons) * 100)));
-    const isCompleted = completed !== undefined ? completed : (calcProgress >= 100 || finalCompleted.length >= totalLessons);
+    const finalCompleted = Array.from(done);
+    const doneCount = lessons.filter((l) => done.has(l.id)).length;
+    const isCompleted = Boolean(existing?.completed) || (lessons.length > 0 && doneCount === lessons.length);
+    const calcProgress = isCompleted ? 100 : Math.round((doneCount / Math.max(1, lessons.length)) * 100);
     const jsonCompleted = JSON.stringify(finalCompleted);
 
     let record;
@@ -3413,6 +3395,7 @@ router.post('/:id/progress', authenticateToken, async (req, res) => {
 
     res.json({
       message: 'Course progress saved successfully.',
+      quiz: result,
       progress: record.progress,
       completed: record.completed,
       completedLessonIds: finalCompleted
@@ -3582,14 +3565,14 @@ PROFESSIONAL TEACHING GUIDELINES:
 1. Speak in a warm, encouraging, authoritative human teacher voice.
 2. Structure your answer:
    - Directly answer the student's question in the first sentence.
-   - Follow with a concise, practical workplace reason or safety precaution.
+   - Follow with the reason or example from the course material that helps most with this question.
 3. Keep your spoken explanation between 2 to 3 natural, conversational sentences. Avoid lengthy essays or multi-paragraph lists.
 4. DO NOT recite raw slide bullet points, placeholder tags, or OCR garbage.
 5. STRICT KNOWLEDGE GROUNDING: Rely ONLY on the verified course training context below. Prioritize the active lesson context. If the student asks something not covered by the retrieved course content (or if context says NO_COURSE_MATERIAL_AVAILABLE), clearly state that the uploaded course does not contain that information rather than inventing facts.
 6. Deliver your explanation directly in natural, articulate ${targetLanguage}.`;
 
     const cleanConceptTopic = (currentConcept || '')
-      .replace(/[-*•➔\d\.]+\s*/g, ' ')
+      .replace(/[•➔]/g, ' ')
       .replace(/[#*_~`^|<>]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -3725,6 +3708,9 @@ router.put('/:id', authenticateToken, requireRole(['ADMIN']), requireCompanyCour
       updateData.fileText = '';
       updateData.curriculum = initialCurriculum;
 
+      // The old file's videos must stop and go: they would otherwise be published under the new lessons.
+      await dropCourseVideos(targetPrisma, existingCourse, 'Course file replaced');
+
       // Save updated original file to permanent course directory (replacing previous files/cached renders)
       try {
         const courseUploadDir = path.join(process.cwd(), 'uploads', 'courses', String(courseId));
@@ -3740,10 +3726,14 @@ router.put('/:id', authenticateToken, requireRole(['ADMIN']), requireCompanyCour
         console.warn(`[File Storage] Notice updating course file on disk:`, fErr.message);
       }
 
-      const updatedCourse = await targetPrisma.course.update({
-        where: { id: courseId },
-        data: updateData,
-      });
+      // Lesson numbers now mean other lessons. Learners who finished the old version keep their certificate.
+      const [updatedCourse] = await targetPrisma.$transaction([
+        targetPrisma.course.update({ where: { id: courseId }, data: updateData }),
+        targetPrisma.courseProgress.updateMany({
+          where: { courseId, completed: false },
+          data: { progress: 0, completedLessonIds: '[]' },
+        }),
+      ]);
 
       try {
         const summary = generateModulesSummary(initialCurriculum);

@@ -90,6 +90,19 @@ function buildConfig() {
       baseLanguage: str('LECTURE_BASE_LANGUAGE', 'en').toLowerCase(),
     },
 
+    // Largest files people may send.
+    uploads: {
+      documentMaxBytes: Math.max(1, int('UPLOAD_DOCUMENT_MAX_MB', 100)) * 1024 * 1024,
+      voiceMaxBytes: Math.max(1, int('UPLOAD_VOICE_MAX_MB', 15)) * 1024 * 1024,
+    },
+
+    // Lesson quiz (services/lessonQuiz.js): the model decides how many questions the lesson supports.
+    quiz: {
+      minQuestions: Math.max(1, int('QUIZ_MIN_QUESTIONS', 3)),
+      maxQuestions: Math.max(1, int('QUIZ_MAX_QUESTIONS', 5)),
+      sourceChars: int('QUIZ_SOURCE_CHARS', 12000),
+    },
+
     // How an uploaded document is cut into lessons and search chunks (services/lessonPlanner.js).
     lessons: {
       // Most slides (or document sections) one lesson may hold; longer topics become two lessons.

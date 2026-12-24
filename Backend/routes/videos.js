@@ -5,7 +5,7 @@ import prisma from '../config/prisma.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 import videoGenerationService from '../services/videoGenerationService.js';
 import aiConfig from '../config/aiConfig.js';
-import { generateLessonVideosForCourse } from './courses.js';
+import { checkCourseAccess, generateLessonVideosForCourse } from './courses.js';
 import videoJobStore from '../services/videoJobStore.js';
 
 const router = express.Router();
@@ -17,7 +17,7 @@ const visibleTo = (req, row) => isAdmin(req) || (row.isPublished !== false && St
 
 /**
  * Stream / subtitle access: the course must exist in the caller's own company database (tenant
- * boundary), and a student may only open a published, approved video. Answers 404 otherwise, so
+ * boundary) and be open to a student, who may only see a published, approved video. 404 otherwise, so
  * nothing is revealed about videos the caller may not see.
  */
 async function canOpenVideo(req, courseId, videoId) {
@@ -25,6 +25,7 @@ async function canOpenVideo(req, courseId, videoId) {
   const course = await targetPrisma.course.findUnique({ where: { id: courseId }, select: { id: true } }).catch(() => null);
   if (!course) return false;
   if (isAdmin(req)) return true;
+  if (!(await checkCourseAccess(req, courseId))) return false;
   try {
     const row = await videoJobStore.getOutput(targetPrisma, videoId);
     return !row || visibleTo(req, row); // no record: a video made before records existed
@@ -158,6 +159,9 @@ router.get('/courses/:courseId/videos', authenticateToken, async (req, res) => {
     });
     if (!course) {
       return res.status(404).json({ error: 'Course not found.' });
+    }
+    if (!(await checkCourseAccess(req, course.id))) {
+      return res.status(403).json({ error: 'Access denied. You are not assigned to this course.' });
     }
 
     const { outputs, videoGeneration } = collectPublishedVideoOutputs(course);

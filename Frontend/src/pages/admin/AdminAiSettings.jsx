@@ -367,7 +367,7 @@ export default function AdminAiSettings() {
     return (
       <div className="flex h-64 items-center justify-center">
         <div className="flex items-center gap-3 text-muted">
-          <svg className="animate-spin h-5 w-5 text-orange" viewBox="0 0 24 24" fill="none">
+          <svg className="animate-spin h-5 w-5 text-orange-700" viewBox="0 0 24 24" fill="none">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
           </svg>
@@ -378,12 +378,12 @@ export default function AdminAiSettings() {
   }
 
   return (
-    <div className="animate-rise-in space-y-4 w-full pb-8">
+    <div className=" space-y-4 w-full pb-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold tracking-tight text-fg sm:text-2xl">
-            AI Tutor Settings
+            AI tutor
           </h1>
           <p className="mt-0.5 text-xs text-muted">
             Configure the AI tutor name, activation phrase, and voice delivery{companyName ? ` for ${companyName}` : ''}.
@@ -401,7 +401,7 @@ export default function AdminAiSettings() {
         >
           <div className="flex items-center gap-2">
             {statusMessage.type === 'success' ? (
-              <svg className="w-4 h-4 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="w-4 h-4 text-ok shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
               </svg>
             ) : (
@@ -422,19 +422,19 @@ export default function AdminAiSettings() {
       )}
 
       <form onSubmit={handleSave} className="space-y-4">
-        {/* Section 1: AI Tutor Identity & Wake Phrase */}
+        {/* Section 1: AI Tutor Identity & Wake phrase */}
         <section className="rounded-xl border border-line bg-panel p-4 shadow-xs">
           <div className="mb-3.5 pb-2.5 border-b border-line/60">
-            <h2 className="font-display text-xs font-bold text-fg uppercase tracking-wider">
-              Identity & Activation
+            <h2 className="font-display text-xs font-bold text-fg">
+              Identity & activation
             </h2>
           </div>
 
           <div className="grid gap-3.5 md:grid-cols-2">
             {/* AI Name Input */}
             <div className="space-y-1.5">
-              <label htmlFor="aiTutorName" className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                AI Tutor Name
+              <label htmlFor="aiTutorName" className="text-xs font-semibold text-muted">
+                AI tutor name
               </label>
               <input
                 id="aiTutorName"
@@ -449,8 +449,8 @@ export default function AdminAiSettings() {
 
             {/* Wake Word Input & Live Mic Action */}
             <div className="space-y-1.5">
-              <label htmlFor="wakePhrase" className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                Wake Phrase
+              <label htmlFor="wakePhrase" className="text-xs font-semibold text-muted">
+                Wake phrase
               </label>
               <input
                 id="wakePhrase"
@@ -467,7 +467,7 @@ export default function AdminAiSettings() {
                 <button
                   type="button"
                   onClick={testingMic ? stopMicTest : startMicTest}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${testingMic
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer ${testingMic
                     ? 'bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100'
                     : 'border border-line bg-ink hover:bg-slate-200 text-fg'
                     }`}
@@ -479,15 +479,15 @@ export default function AdminAiSettings() {
                 </button>
 
                 {testingMic && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-navy font-medium">
+                  <span className="inline-flex items-center gap-1 text-xs text-navy font-medium">
                     <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
                     Listening for &ldquo;{wakeWord}&rdquo;
                   </span>
                 )}
 
                 {testResult && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-medium text-emerald-800">
-                    <svg className="w-2.5 h-2.5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+                    <svg className="w-2.5 h-2.5 text-ok" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                     </svg>
                     Recognized: &ldquo;{testResult.recognized}&rdquo;
@@ -496,7 +496,7 @@ export default function AdminAiSettings() {
               </div>
 
               {testingMic && interimTranscript && (
-                <p className="text-[10px] font-mono text-muted truncate">
+                <p className="text-xs font-mono text-muted truncate">
                   Heard: &ldquo;{interimTranscript}&rdquo;
                 </p>
               )}
@@ -508,28 +508,28 @@ export default function AdminAiSettings() {
         <section className="rounded-xl border border-line bg-panel p-4 shadow-xs">
           <div className="mb-3.5 pb-2.5 border-b border-line/60 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <h2 className="font-display text-xs font-bold text-fg uppercase tracking-wider">
-                Voice & Delivery
+              <h2 className="font-display text-xs font-bold text-fg">
+                Voice & delivery
               </h2>
             </div>
             <button
               type="button"
               onClick={playVoiceSample}
               disabled={isPlayingSample}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-line bg-ink hover:bg-slate-200 text-[11px] font-medium text-fg transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-line bg-ink hover:bg-slate-200 text-xs font-medium text-fg transition cursor-pointer disabled:opacity-50"
             >
-              <svg className={`w-3 h-3 text-orange ${isPlayingSample ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className={`w-3 h-3 text-orange-700 ${isPlayingSample ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
               </svg>
-              <span>{isPlayingSample ? 'Playing sample…' : 'Play Greeting Sample'}</span>
+              <span>{isPlayingSample ? 'Playing sample…' : 'Play a sample'}</span>
             </button>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             {/* Voice Gender Selection */}
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-muted block">
-                Voice Tone
+              <label className="text-xs font-semibold text-muted block">
+                Voice tone
               </label>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -543,7 +543,7 @@ export default function AdminAiSettings() {
                   <div className="flex items-center justify-between">
                     <div className="font-semibold text-xs text-fg">Female</div>
                     {playingGender === 'FEMALE' && (
-                      <span className="flex items-center gap-0.5 text-[10px] text-orange font-semibold animate-pulse">
+                      <span className="flex items-center gap-0.5 text-xs text-orange-700 font-semibold animate-pulse">
                         <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
                         </svg>
@@ -551,7 +551,7 @@ export default function AdminAiSettings() {
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-muted mt-0.5">Warm, lifelike &amp; natural</div>
+                  <div className="text-xs text-muted mt-0.5">Warm, lifelike &amp; natural</div>
                 </button>
 
                 <button
@@ -565,7 +565,7 @@ export default function AdminAiSettings() {
                   <div className="flex items-center justify-between">
                     <div className="font-semibold text-xs text-fg">Male</div>
                     {playingGender === 'MALE' && (
-                      <span className="flex items-center gap-0.5 text-[10px] text-orange font-semibold animate-pulse">
+                      <span className="flex items-center gap-0.5 text-xs text-orange-700 font-semibold animate-pulse">
                         <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
                         </svg>
@@ -573,17 +573,17 @@ export default function AdminAiSettings() {
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-muted mt-0.5">Articulate, human &amp; grounded</div>
+                  <div className="text-xs text-muted mt-0.5">Articulate, human &amp; grounded</div>
                 </button>
               </div>
             </div>
 
             {/* Sliders */}
             <div className="space-y-3">
-              {/* Speech Rate */}
+              {/* Speech rate */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-semibold text-muted">
-                  <span className="uppercase tracking-wider">Speech Rate</span>
+                <div className="flex justify-between text-xs font-semibold text-muted">
+                  <span>Speech rate</span>
                   <span className="font-mono text-fg font-bold">{voiceRate.toFixed(2)}x</span>
                 </div>
                 <input
@@ -595,17 +595,17 @@ export default function AdminAiSettings() {
                   onChange={(e) => setVoiceRate(parseFloat(e.target.value))}
                   className="w-full accent-orange cursor-pointer h-1.5"
                 />
-                <div className="flex justify-between text-[9px] text-muted">
+                <div className="flex justify-between text-xs text-muted">
                   <span>0.8x (Slower)</span>
                   <span>1.0x (Normal)</span>
                   <span>1.3x (Faster)</span>
                 </div>
               </div>
 
-              {/* Voice Pitch */}
+              {/* Voice pitch */}
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-semibold text-muted">
-                  <span className="uppercase tracking-wider">Voice Pitch</span>
+                <div className="flex justify-between text-xs font-semibold text-muted">
+                  <span>Voice pitch</span>
                   <span className="font-mono text-fg font-bold">{voicePitch.toFixed(2)}x</span>
                 </div>
                 <input
@@ -617,7 +617,7 @@ export default function AdminAiSettings() {
                   onChange={(e) => setVoicePitch(parseFloat(e.target.value))}
                   className="w-full accent-orange cursor-pointer h-1.5"
                 />
-                <div className="flex justify-between text-[9px] text-muted">
+                <div className="flex justify-between text-xs text-muted">
                   <span>0.8x (Lower)</span>
                   <span>1.0x (Natural)</span>
                   <span>1.2x (Higher)</span>
@@ -632,7 +632,7 @@ export default function AdminAiSettings() {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-orange px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-orange/25 transition hover:brightness-105 disabled:opacity-60 disabled:cursor-not-allowed"
+            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-orange px-4 py-2 text-xs font-semibold text-navy shadow-sm transition hover:brightness-105 disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {saving ? (
               <>
@@ -643,7 +643,7 @@ export default function AdminAiSettings() {
                 <span>Saving…</span>
               </>
             ) : (
-              <span>Save AI Settings</span>
+              <span>Save changes</span>
             )}
           </button>
         </div>

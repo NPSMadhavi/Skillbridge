@@ -4,7 +4,7 @@ import { downloadCertificateDirect } from '../utils/certificatePdf'
 import { triggerCertificateBlast } from '../utils/confettiBlast'
 import { getStudentUser, getStudentDisplayName } from '../utils/authSession'
 
-const Certificate = ({ course, scorePercentage = 80, onBackHome, autoDownload = false, triggerBlast = false }) => {
+const Certificate = ({ course, scorePercentage = null, onBackHome, autoDownload = false, triggerBlast = false }) => {
   const [downloading, setDownloading] = useState(false)
   const [errorMsg, setErrorMsg] = useState(null)
 
@@ -49,7 +49,6 @@ const Certificate = ({ course, scorePercentage = 80, onBackHome, autoDownload = 
       await downloadCertificateDirect({
         course: course || { title: 'SkillBridge Course' },
         user,
-        scorePercentage,
         formattedDate
       })
     } catch (err) {
@@ -101,7 +100,9 @@ const Certificate = ({ course, scorePercentage = 80, onBackHome, autoDownload = 
           Congratulations, {firstName}!
         </h1>
         <p className="text-xs text-slate-500 font-medium mt-0.5">
-          You&apos;ve successfully completed all course modules and passed the final assessment with <span className="font-bold text-emerald-600">{scorePercentage}%</span>!
+          You&apos;ve successfully completed all course modules and passed the final assessment{scorePercentage !== null && (
+            <> with <span className="font-bold text-ok">{scorePercentage}%</span></>
+          )}!
         </p>
       </div>
 

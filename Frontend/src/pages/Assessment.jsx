@@ -1,80 +1,38 @@
-import { useMemo, useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import Certificate from './Certificate'
 import { api } from '../services/api'
 import { triggerCertificateBlast } from '../utils/confettiBlast'
 import { getStudentUser } from '../utils/authSession'
+import { readStoredLanguageCode } from '../utils/language'
 
-const fallbackQuestions = [
-  {
-    id: 1,
-    prompt: 'What is the primary advantage of using machine learning over traditional programming?',
-    options: [
-      'It requires less computing power',
-      'It can learn patterns from data without explicit programming',
-      'It always produces perfect results',
-      'It is easier to implement than regular code'
-    ],
-    answer: 1,
-    explanation: 'Machine learning excels at learning patterns from data automatically, making it powerful for complex tasks where explicit rules are hard to define.'
-  },
-  {
-    id: 2,
-    prompt: 'Which step typically comes first in a machine learning workflow?',
-    options: [
-      'Model deployment and real-time monitoring',
-      'Data collection, cleaning, and preparation',
-      'Hyperparameter tuning and optimization',
-      'Evaluating performance metrics'
-    ],
-    answer: 1,
-    explanation: 'High quality data is essential before training any model. Data collection and preparation form the critical first foundation of any ML project.'
-  },
-  {
-    id: 3,
-    prompt: 'Which type of learning uses labeled training data?',
-    options: [
-      'Unsupervised Learning',
-      'Reinforcement Learning',
-      'Supervised Learning',
-      'Deep Learning'
-    ],
-    answer: 2,
-    explanation: 'Supervised learning uses labeled data where both inputs and expected target outputs are provided during training.'
-  },
-  {
-    id: 4,
-    prompt: 'Overfitting in machine learning models usually implies:',
-    options: [
-      'The model performs exceptionally well on unseen test data',
-      'The model memorizes training data and generalizes poorly to new data',
-      'The model requires zero evaluation metrics',
-      'The model runs significantly faster on CPU'
-    ],
-    answer: 1,
-    explanation: 'Overfitting happens when a model learns noise and details from the training set so closely that it negatively impacts performance on new unseen data.'
-  },
-  {
-    id: 5,
-    prompt: 'Which metric is commonly used for evaluating classification model performance?',
-    options: [
-      'Mean Squared Error (MSE)',
-      'Accuracy score derived from confusion matrix',
-      'Browser page load time',
-      'Database index count'
-    ],
-    answer: 1,
-    explanation: 'Classification models are evaluated using metrics like Accuracy, Precision, Recall, and F1-score derived from a confusion matrix.'
-  },
-]
+/** The questions with their options in a new random order. */
+const shuffleOptions = (questions) => questions.map((q, idx) => {
+  const right = q.options[q.answerIndex]
+  const options = [...q.options]
+  for (let i = options.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[options[i], options[j]] = [options[j], options[i]]
+  }
+  return { id: idx + 1, prompt: q.question, options, answer: options.indexOf(right), explanation: q.explanation }
+})
 
-const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onExit, onFinishAssessment }) => {
+const Assessment = ({ course, lesson, quiz, isFinalAssessment, onExit, onFinishAssessment }) => {
   const [index, setIndex] = useState(0)
   const [selected, setSelected] = useState(null)
   const [isChecked, setIsChecked] = useState(false)
   const [score, setScore] = useState(0)
   const [userAnswers, setUserAnswers] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [showCertificate, setShowCertificate] = useState(false)
   const [showFailedView, setShowFailedView] = useState(false)
+  // Every question is written by the AI tutor from this lesson. Without them there is no quiz.
+  const [quizInfo, setQuizInfo] = useState(quiz)
+  const [activeQuestions, setActiveQuestions] = useState(() => shuffleOptions(quiz?.quiz || []))
+  const [loadingQuestions, setLoadingQuestions] = useState(false)
+  const [questionsError, setQuestionsError] = useState('')
+
+  const lessonTitle = lesson?.title
 
   const user = useMemo(() => getStudentUser() || { fullName: 'Learner', role: 'STUDENT' }, [])
 
@@ -82,65 +40,20 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
     return user?.id || user?.finNumber || user?.email || 'guest';
   }, [user]);
 
-  const activeQuestions = useMemo(() => {
-    let source = []
-    if (quizQuestions && Array.isArray(quizQuestions) && quizQuestions.length > 0) {
-      source = quizQuestions
-    } else if (course && course.isCustom && course.quiz && course.quiz.length > 0) {
-      source = course.quiz
-    } else {
-      source = fallbackQuestions
+  const requestQuestions = async () => {
+    if (!course?.id || !lesson?.id) return
+    setLoadingQuestions(true)
+    setQuestionsError('')
+    try {
+      const res = await api.getLessonQuiz(course.id, lesson.id, lesson.title, readStoredLanguageCode() || 'en')
+      setQuizInfo(res)
+      setActiveQuestions(shuffleOptions(res?.quiz || []))
+    } catch (err) {
+      setQuestionsError(err.message)
+    } finally {
+      setLoadingQuestions(false)
     }
-
-    const TARGET_DISTRIBUTION = [1, 3, 2, 0, 3] // Option B, Option D, Option C, Option A, Option D
-
-    const mapped = source.map((q, idx) => {
-      const origCorrectIdx = q.answerIndex !== undefined ? q.answerIndex : q.answer !== undefined ? q.answer : 0
-      let opts = Array.isArray(q.options) && q.options.length >= 2 ? [...q.options] : ['Option A', 'Option B', 'Option C', 'Option D']
-
-      const correctText = opts[origCorrectIdx] || opts[0]
-
-      // Balance answer choices across A, B, C, D so correct answer is not stuck on Option A
-      const targetIdx = TARGET_DISTRIBUTION[idx % TARGET_DISTRIBUTION.length] % opts.length
-      if (origCorrectIdx !== targetIdx && targetIdx < opts.length) {
-        const temp = opts[targetIdx]
-        opts[targetIdx] = correctText
-        opts[origCorrectIdx] = temp
-      }
-      const finalAnswerIdx = opts.indexOf(correctText)
-
-      let explanationText = q.explanation
-      if (!explanationText || explanationText.length < 5) {
-        if (source === fallbackQuestions) {
-          explanationText = fallbackQuestions[idx % fallbackQuestions.length]?.explanation
-        } else {
-          explanationText = correctText
-            ? `"${correctText}" is correct because it directly satisfies the requirement described in this question.`
-            : 'Review the correct answer highlighted above to strengthen your understanding.'
-        }
-      }
-
-      return {
-        id: idx + 1,
-        prompt: q.question || q.prompt || `Question ${idx + 1}`,
-        options: opts,
-        answer: finalAnswerIdx >= 0 ? finalAnswerIdx : targetIdx,
-        explanation: explanationText
-      }
-    })
-
-    // Guarantee EXACTLY 5 questions
-    if (mapped.length >= 5) {
-      return mapped.slice(0, 5)
-    } else {
-      const extraNeeded = 5 - mapped.length
-      const padding = fallbackQuestions.slice(0, extraNeeded).map((q, idx) => ({
-        ...q,
-        id: mapped.length + idx + 1
-      }))
-      return [...mapped, ...padding]
-    }
-  }, [quizQuestions, course])
+  }
 
   const question = activeQuestions[index]
 
@@ -150,6 +63,59 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
     } else {
       onExit?.()
     }
+  }
+
+  // The server marks the answers and decides whether the lesson and the course are finished.
+  const submitQuiz = async () => {
+    setSaving(true)
+    setSaveError('')
+    try {
+      const res = await api.saveCourseProgress(course.id, {
+        completedLessonId: String(lesson.id),
+        quiz: {
+          language: quizInfo?.language?.code,
+          answers: activeQuestions.map((q, i) => q.options[userAnswers[i]])
+        }
+      })
+      if (!res.quiz?.passed) {
+        setShowFailedView(true)
+      } else if (isFinalAssessment && res.completed) {
+        try {
+          localStorage.setItem(`skillbridge_completed_date_${userId}_${course.id}`, new Date().toISOString())
+        } catch (e) { }
+        triggerCertificateBlast()
+        setShowCertificate(true)
+      } else {
+        handleFinish()
+      }
+    } catch (err) {
+      setSaveError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // A lesson with no text to ask about counts as finished without a quiz.
+  const finishWithoutQuiz = async () => {
+    setLoadingQuestions(true)
+    try {
+      await api.saveCourseProgress(course.id, { completedLessonId: String(lesson.id) })
+      handleFinish()
+    } catch (err) {
+      setQuestionsError(err.message)
+      setLoadingQuestions(false)
+    }
+  }
+
+  const retakeQuiz = () => {
+    setIndex(0)
+    setSelected(null)
+    setIsChecked(false)
+    setScore(0)
+    setUserAnswers({})
+    setShowFailedView(false)
+    setActiveQuestions([])
+    requestQuestions() // the saved quiz, or a new one if the lesson has changed
   }
 
   const handleActionClick = () => {
@@ -164,44 +130,9 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
       setUserAnswers(prev => ({ ...prev, [index]: selected }))
       setIsChecked(true)
     } else {
-      // Step 2: Move to next question or evaluate final course completion
+      // Step 2: Move to the next question or hand in the quiz
       if (index === activeQuestions.length - 1) {
-        const isLastLesson = Boolean(
-          isFinalAssessment ||
-          !course?.lessons ||
-          lessonTitle === course?.lessons[course.lessons.length - 1]?.title
-        )
-
-        if (isLastLesson) {
-          const passThreshold = 3 // 60% passing mark
-          if (score >= passThreshold) {
-            const completedNow = new Date()
-            const formattedNow = completedNow.toLocaleDateString('en-US', {
-              month: 'long',
-              day: 'numeric',
-              year: 'numeric'
-            })
-
-            if (course?.id) {
-              const allLessonIds = course.lessons ? course.lessons.map(l => String(l.id)) : ['1', '2', '3', '4', '5'];
-              try {
-                localStorage.setItem(`skillbridge_progress_${userId}_${course.id}`, JSON.stringify(allLessonIds));
-                localStorage.setItem(`skillbridge_completed_date_${userId}_${course.id}`, completedNow.toISOString());
-              } catch (e) { }
-              api.saveCourseProgress(course.id, {
-                completed: true,
-                progress: 100,
-                completedLessonIds: allLessonIds
-              }).catch(e => console.warn('Failed to save completion:', e));
-            }
-            triggerCertificateBlast()
-            setShowCertificate(true)
-          } else {
-            setShowFailedView(true)
-          }
-        } else {
-          handleFinish()
-        }
+        submitQuiz()
       } else {
         setIndex(prev => prev + 1)
         setSelected(null)
@@ -235,37 +166,63 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
     )
   }
 
-  // If user took final assessment but scored below 60%, render Retake prompt
+  // Below the pass mark: offer another try
   if (showFailedView) {
     return (
-      <div className="min-h-screen w-full bg-[#f4f7fc] flex items-center justify-center p-4">
+      <div className="min-h-screen w-full bg-ink flex items-center justify-center p-4">
         <div className="bg-white rounded-3xl border border-slate-200 p-8 max-w-lg w-full text-center shadow-sm">
-          <span className="text-4xl">⚠️</span>
-          <h2 className="text-xl font-bold text-[#1e2e4a] mt-3">Final Assessment Not Passed</h2>
+          <h2 className="text-xl font-bold text-navy mt-3">Not passed yet</h2>
           <p className="text-xs text-slate-500 font-medium mt-1">
-            You scored <span className="font-bold text-amber-600">{scorePercentage}%</span> ({score}/5). You need at least <span className="font-bold text-emerald-600">60%</span> to pass and earn your course certificate.
+            You scored <span className="font-bold text-orange-800">{scorePercentage}%</span> ({score}/{activeQuestions.length}). You need at least <span className="font-bold text-ok">{Math.round((quizInfo?.passMark || 0) * 100)}%</span> to pass.
           </p>
           <div className="flex justify-center gap-3 mt-6">
             <button
               type="button"
-              onClick={() => {
-                setIndex(0)
-                setSelected(null)
-                setIsChecked(false)
-                setScore(0)
-                setUserAnswers({})
-                setShowFailedView(false)
-              }}
-              className="px-6 py-2.5 rounded-xl bg-[#ff7a00] text-white font-bold text-xs border-0 cursor-pointer shadow-xs hover:bg-[#ea6c00]"
+              onClick={retakeQuiz}
+              className="px-6 py-2.5 rounded-xl bg-orange text-navy font-bold text-xs border-0 cursor-pointer shadow-xs hover:bg-orange-hot"
             >
-              🔄 Retake Assessment
+              Retake assessment
             </button>
             <button
               type="button"
-              onClick={handleFinish}
+              onClick={onExit}
               className="px-6 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer hover:bg-slate-50"
             >
-              ← Back to Course
+              Back to course
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!question) {
+    return (
+      <div className="min-h-screen w-full bg-ink flex items-center justify-center p-4">
+        <div className="bg-white rounded-3xl border border-slate-200 p-8 max-w-lg w-full text-center shadow-sm" aria-live="polite">
+          <h2 className="text-xl font-bold text-navy">
+            {loadingQuestions ? 'Preparing your questions…' : quizInfo?.noQuiz ? 'No quiz for this lesson' : 'Your questions are not ready yet'}
+          </h2>
+          <p className="text-sm text-slate-500 font-medium mt-2">
+            {loadingQuestions
+              ? 'The AI tutor is reading this lesson and writing questions about it.'
+              : questionsError || (quizInfo?.noQuiz ? 'This lesson has no text to ask about.' : 'The AI tutor writes them from this lesson. Please try again.')}
+          </p>
+          <div className="flex justify-center gap-3 mt-6">
+            <button
+              type="button"
+              onClick={quizInfo?.noQuiz ? finishWithoutQuiz : requestQuestions}
+              disabled={loadingQuestions || !lesson?.id}
+              className="px-6 py-2.5 rounded-xl bg-orange text-navy font-bold text-xs border-0 cursor-pointer shadow-xs hover:bg-orange-hot disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loadingQuestions ? 'Please wait' : quizInfo?.noQuiz ? 'Continue' : 'Get my questions'}
+            </button>
+            <button
+              type="button"
+              onClick={onExit}
+              className="px-6 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer hover:bg-slate-50"
+            >
+              Back to course
             </button>
           </div>
         </div>
@@ -274,13 +231,13 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
   }
 
   return (
-    <div className="min-h-screen w-full overflow-y-auto bg-[#f4f7fc] text-[#0f172a] select-none flex flex-col font-sans px-4 py-3 sm:px-6 sm:py-4">
+    <div className="min-h-screen w-full overflow-y-auto bg-ink text-navy select-none flex flex-col font-sans px-4 py-3 sm:px-6 sm:py-4">
       {/* Top Left Header with Back Button */}
       <div className="shrink-0 w-full mb-2">
         <button
           type="button"
           onClick={onExit}
-          className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#1e293b] hover:text-[#0f172a] transition border-0 bg-transparent p-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-navy hover:text-navy transition border-0 bg-transparent p-0 cursor-pointer"
         >
           <span className="text-base">←</span> Back
         </button>
@@ -288,11 +245,11 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
 
       {/* Main Container */}
       <main className="w-full flex-1 flex justify-center items-start overflow-visible">
-        <div className="bg-white rounded-[20px] sm:rounded-[24px] border border-slate-200/80 shadow-xs w-full p-4 sm:p-6 lg:p-8 flex flex-col justify-between min-h-0 overflow-y-auto">
+        <div className="bg-white rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs w-full p-4 sm:p-6 lg:p-8 flex flex-col justify-between min-h-0 overflow-y-auto">
 
           {/* Header & Title Section */}
           <div className="shrink-0 text-center">
-            <h1 className="text-xl sm:text-2xl font-bold text-[#1e2e4a] tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-bold text-navy tracking-tight">
               {isFinalAssessment ? 'Final Course Assessment' : 'Chapter Assessment'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
@@ -301,8 +258,8 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
                 : (course?.title || lessonTitle || 'Course Assessment')}
             </p>
 
-            {/* Segmented 5-Step Progress Bar */}
-            <div className="grid grid-cols-5 gap-3 max-w-md mx-auto mt-4 mb-2 w-full">
+            {/* One segment per question */}
+            <div className="grid grid-flow-col auto-cols-fr gap-3 max-w-md mx-auto mt-4 mb-2 w-full">
               {activeQuestions.map((q, i) => {
                 let stepColor = 'bg-slate-200/90'
                 const isStepChecked = i < index || (i === index && isChecked)
@@ -310,7 +267,7 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
                 if (isStepChecked) {
                   stepColor = 'bg-emerald-500'
                 } else if (i === index) {
-                  stepColor = 'bg-[#ff7a00]'
+                  stepColor = 'bg-orange'
                 }
 
                 return (
@@ -329,7 +286,7 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
               <p className="text-xs sm:text-sm text-slate-500 font-semibold">
                 Questions {index + 1} of {activeQuestions.length}
               </p>
-              <h2 className="text-base sm:text-lg lg:text-xl font-bold text-[#0f172a] mt-1 leading-snug">
+              <h2 className="text-base sm:text-lg lg:text-xl font-bold text-navy mt-1 leading-snug">
                 {question?.prompt}
               </h2>
             </div>
@@ -342,7 +299,7 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
                 const isUserWrongChoice = isChecked && isSelected && !isCorrectOption
 
                 // Card visual style determination
-                let cardStyle = 'bg-white border-slate-200/90 hover:border-slate-300 text-[#0f172a] font-semibold'
+                let cardStyle = 'bg-white border-slate-200/90 hover:border-slate-300 text-navy font-semibold'
                 let badgeStyle = 'bg-slate-100 text-slate-800 font-bold'
                 let badgeIcon = String.fromCharCode(65 + optionIndex)
 
@@ -368,8 +325,8 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
                     badgeStyle = 'bg-slate-100 text-slate-400 font-bold'
                   }
                 } else if (isSelected) {
-                  cardStyle = 'bg-[#fff8f2] border-2 border-[#ff7a00] text-[#1e2e4a] font-medium shadow-2xs'
-                  badgeStyle = 'bg-[#ff7a00] text-white font-bold'
+                  cardStyle = 'bg-orange-50 border-2 border-orange text-navy font-medium shadow-2xs'
+                  badgeStyle = 'bg-orange text-navy font-bold'
                 }
 
                 return (
@@ -392,37 +349,39 @@ const Assessment = ({ course, lessonTitle, quizQuestions, isFinalAssessment, onE
 
               {/* AI Explanation Feedback Box (Renders when user checks answer) */}
               {isChecked && (
-                <div className={`p-4 rounded-2xl text-left border animate-fade-in ${selected === question.answer
+                <div className={`p-4 rounded-2xl text-left border ${selected === question.answer
                   ? 'bg-emerald-50/90 border-emerald-200/80 text-emerald-900'
                   : 'bg-rose-50/90 border-rose-200/80 text-rose-900'
                   }`}>
                   <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold">
-                    <span className="text-sm">🎓</span>
                     <span className={selected === question.answer ? 'text-emerald-700' : 'text-rose-700'}>
-                      {selected === question.answer ? 'Correct! 🎉' : "Not quite. Here's why:"}
+                      {selected === question.answer ? 'Correct! ' : (question.explanation ? "Not quite. Here's why:" : 'Not quite.')}
                     </span>
                   </div>
-                  <p className={`text-xs sm:text-sm font-medium mt-1 leading-relaxed ${selected === question.answer ? 'text-emerald-800' : 'text-rose-800'
-                    }`}>
-                    {question.explanation}
-                  </p>
+                  {question.explanation && (
+                    <p className={`text-xs sm:text-sm font-medium mt-1 leading-relaxed ${selected === question.answer ? 'text-emerald-800' : 'text-rose-800'
+                      }`}>
+                      {question.explanation}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
 
             {/* Bottom Action Button */}
             <div className="shrink-0 text-center pt-5">
+              {saveError && <p role="alert" className="mb-3 text-sm font-semibold text-rose-700">{saveError}</p>}
               <button
                 type="button"
                 onClick={handleActionClick}
-                disabled={!isChecked && selected === null}
-                className="cursor-pointer rounded-2xl bg-[#ff7a00] hover:bg-[#ea6c00] px-12 py-3.5 text-xs sm:text-sm font-bold text-white border-0 transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                disabled={saving || (!isChecked && selected === null)}
+                className="cursor-pointer rounded-2xl bg-orange hover:bg-orange-hot px-12 py-3.5 text-xs sm:text-sm font-bold text-navy border-0 transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {!isChecked
                   ? 'Check answer'
                   : index === activeQuestions.length - 1
-                    ? (isFinalAssessment ? 'Finish Course Assessment >' : 'Next Chapter >')
-                    : 'Next Question >'}
+                    ? (saving ? 'Saving…' : 'Finish quiz')
+                    : 'Next question'}
               </button>
             </div>
           </div>

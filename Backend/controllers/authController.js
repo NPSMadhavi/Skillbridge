@@ -7,6 +7,26 @@ import { tenantService } from '../services/tenantService.js';
 import { JWT_SECRET } from '../config/jwtConfig.js';
 import { publicErrorMessage } from '../utils/publicError.js';
 
+/** The learner in the current company, otherwise in the first other active company that has them. */
+async function findLearner(req, where) {
+  const tenantCode = req.tenantCode || 'default';
+  const user = await (req.prisma || prisma).user.findUnique({ where });
+  if (user) return { user, tenantCode };
+
+  const companies = await masterPrisma.company.findMany({
+    where: { status: 'ACTIVE' },
+    select: { code: true }
+  }).catch(() => []);
+  for (const { code } of companies) {
+    if (!code || code === tenantCode) continue;
+    try {
+      const found = await (await tenantService.getTenantClient(code)).user.findUnique({ where });
+      if (found) return { user: found, tenantCode: code };
+    } catch (_) { /* this company's database is unreachable: try the next one */ }
+  }
+  return { user: null, tenantCode };
+}
+
 export const passwordLogin = async (req, res) => {
   const { email, password } = req.body;
 
@@ -17,33 +37,7 @@ export const passwordLogin = async (req, res) => {
   const cleanEmail = String(email).trim().toLowerCase();
 
   try {
-    let targetPrisma = req.prisma || prisma;
-    let effectiveTenantCode = req.tenantCode || 'default';
-    let user = await targetPrisma.user.findUnique({ where: { email: cleanEmail } });
-
-    // Multi-tenant resolution: If not in current tenant, search across active companies
-    if (!user) {
-      try {
-        const companies = await masterPrisma.company.findMany({
-          where: { status: 'ACTIVE' },
-          select: { code: true }
-        }).catch(() => []);
-
-        for (const comp of companies) {
-          if (comp.code === effectiveTenantCode) continue;
-          try {
-            const compClient = await tenantService.getTenantClient(comp.code);
-            const foundUser = await compClient.user.findUnique({ where: { email: cleanEmail } });
-            if (foundUser) {
-              user = foundUser;
-              targetPrisma = compClient;
-              effectiveTenantCode = comp.code;
-              break;
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
-    }
+    const { user, tenantCode: effectiveTenantCode } = await findLearner(req, { email: cleanEmail });
 
     if (!user) {
       return res.status(401).json({ error: 'Invalid credentials.' });
@@ -90,75 +84,24 @@ export const passwordLogin = async (req, res) => {
 
 export const faceLogin = async (req, res) => {
   const { faceIdData } = req.body;
+  const finNumber = String(req.body.finNumber || '').trim().toUpperCase();
 
   if (!faceIdData) {
     return res.status(400).json({ error: 'Face ID image data is required.' });
   }
+  if (!finNumber) {
+    return res.status(400).json({ error: 'Your FIN number is required with Face ID.' });
+  }
 
   try {
-    let targetPrisma = req.prisma || prisma;
-    let effectiveTenantCode = req.tenantCode || 'default';
+    // A photo of someone's face is easy to get, so the face alone is never enough: the FIN number
+    // names the person and the face is compared with that one person only.
+    const { user, tenantCode: effectiveTenantCode } = await findLearner(req, { finNumber });
+    const result = user?.faceEmbedding
+      ? await pythonService.verifyFace(faceIdData, [{ id: user.id, faceEmbedding: user.faceEmbedding }])
+      : { matched: false };
 
-    // 1. Fetch candidates from the current tenant database
-    const fetchCandidates = async (client) => {
-      return await client.user.findMany({
-        where: {
-          status: 'ACTIVE',
-          OR: [
-            { faceEmbedding: { not: null } },
-            { faceImage: { not: null } },
-          ],
-        },
-        select: {
-          id: true,
-          faceEmbedding: true,
-          faceImage: true,
-        },
-      }).catch(() => []);
-    };
-
-    let candidates = await fetchCandidates(targetPrisma);
-    let result = candidates.length > 0
-      ? await pythonService.verifyFace(faceIdData, candidates)
-      : { matched: false, id: null, user_id: null, confidence: 0 };
-
-    // Multi-tenant resolution (matching passwordLogin): if logging in from root /login (tenantCode === 'default')
-    // and not matched in default DB, check active companies to resolve the user's organization
-    if ((!result.matched || !(result.user_id || result.id)) && effectiveTenantCode === 'default' && !result.isAuthError && !result.serviceUnavailable && !result.noFaceDetected) {
-      try {
-        const companies = await masterPrisma.company.findMany({
-          where: { status: 'ACTIVE' },
-          select: { code: true }
-        }).catch(() => []);
-
-        for (const comp of companies) {
-          if (!comp.code || comp.code === effectiveTenantCode) continue;
-          try {
-            const compClient = await tenantService.getTenantClient(comp.code);
-            const compCandidates = await fetchCandidates(compClient);
-            if (compCandidates.length === 0) continue;
-            const compResult = await pythonService.verifyFace(faceIdData, compCandidates);
-            if (compResult.matched && (compResult.user_id || compResult.id)) {
-              result = compResult;
-              targetPrisma = compClient;
-              effectiveTenantCode = comp.code;
-              candidates = compCandidates;
-              break;
-            }
-            if (compResult.confidence > (result.confidence || 0)) {
-              result = compResult;
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
-    }
-
-    if (candidates.length === 0 && !result.matched) {
-      return res.status(400).json({ error: 'No enrolled Face ID profiles found in your organization. Please log in with password or contact your administrator.' });
-    }
-
-    const matchedUserId = result.user_id || result.id;
-    if (!result.matched || !matchedUserId) {
+    if (!result.matched || String(result.user_id || result.id) !== user.id) {
       if (result.isAuthError) {
         return res.status(503).json({
           error: 'Biometric authentication service configuration error. Please sign in with email and password.'
@@ -175,20 +118,10 @@ export const faceLogin = async (req, res) => {
         });
       }
       console.warn(`[FaceLogin] Verification rejected. Confidence: ${result.confidence || 0} (tenant: ${effectiveTenantCode})`);
+      // The same answer for an unknown FIN number, no enrolled face and a wrong face.
       return res.status(401).json({
-        error: result.error || 'Face verification failed. Face not recognized. Look directly into camera with good lighting and try again.',
-        confidence: result.confidence ?? 0,
-        tenantCode: effectiveTenantCode
+        error: 'Your face and FIN number did not match. Check the number and the light, or sign in with your password.'
       });
-    }
-
-    // Locate the matched user strictly within this tenant
-    const user = await targetPrisma.user.findUnique({
-      where: { id: matchedUserId },
-    });
-
-    if (!user) {
-      return res.status(401).json({ error: 'Recognized user profile not found.' });
     }
 
     if (user.status !== 'ACTIVE') {

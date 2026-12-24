@@ -401,12 +401,7 @@ export class VectorChunkService {
               keyPoints = uniqueBlocks.slice(0, 6);
             }
 
-            const safetyRegex = /\b(do not|don't|warning|caution|hazard|danger|prohibited|beware|blind spot|choke|lock|off engine|exclusion|damaged|limit|horn|safety|ppe|helmet|vest|emergency|report)\b/i;
-            const safetyWarnings = [...new Set(
-              [...keyPoints, ...uniqueBlocks].filter(item => safetyRegex.test(item))
-            )].slice(0, 5);
-
-            let summary = cleanUnsupportedWords(stripSlidePlaceholders(targetChunk.semanticSummary || `In this module, we focus on the core principles, operational requirements, and safety protocols for ${concept}.`))
+            let summary = cleanUnsupportedWords(stripSlidePlaceholders(targetChunk.semanticSummary || ''))
               .replace(/---+\s*Slide\s*\d+[^-\n]*---*/gi, '')
               .replace(/Slide\s*\d+:\s*/gi, '')
               .replace(/\s+/g, ' ')
@@ -437,7 +432,6 @@ export class VectorChunkService {
               sourceSlides: Array.isArray(slides) && slides.length > 0 ? slides : lesson.sourceSlides,
               duration: dynamicDuration,
               key_points: keyPoints,
-              safety_warnings: safetyWarnings,
               explanation: sourceLang === 'en' ? expText : lesson.explanation,
               explanations
             };

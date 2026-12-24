@@ -6,7 +6,7 @@
  * 1. Exact Multilingual Microsoft Neural Voice Matrix (en, zh, ms, ta, te, bn, hi)
  * 2. Natural Classroom Teacher Cadence (125-135 WPM, natural baseline pitch, expressive flow)
  * 3. Pedagogical Text Preparation (Sequential bullet healing, heading transitions, unit/acronym expansion)
- * 4. Technical Pronunciation Normalization (PPE, SOP, OSHA, LOTO, dB, kPa, ISO 45001)
+ * 4. Technical Pronunciation Normalization (OSHA, API, dB, kPa, ISO 45001)
  * 5. Intelligent Long-Text Chunking & Concatenation (zero audio truncation or clipping)
  * 6. High-Performance LRU Audio Cache
  */
@@ -127,43 +127,22 @@ export const VOICE_CONFIG = {
 // Spoken naturally without robotic parentheses or unnatural punctuation
 // ---------------------------------------------------------------------------
 export const PRONUNCIATION_DICTIONARY = {
-  // Industrial Safety & Operations
-  PPE: 'Personal Protective Equipment',
-  SOP: 'Standard Operating Procedure',
-  LOTO: 'Lockout Tagout',
+  // How to say things that voices read wrongly. What an acronym means is for the lesson to say:
+  // the same letters stand for different things in different subjects.
   OSHA: 'O-SHA',
-  JSA: 'Job Safety Analysis',
-  JHA: 'Job Hazard Analysis',
-  SWP: 'Safe Work Procedure',
-  PTW: 'Permit to Work',
-  MSDS: 'Safety Data Sheet',
-  SDS: 'Safety Data Sheet',
-  EHS: 'Environmental Health and Safety',
-  HSE: 'Health, Safety, and Environment',
-  GFCI: 'Ground Fault Circuit Interrupter',
-  HAZMAT: 'Hazardous Materials',
-  COSHH: 'Control of Substances Hazardous to Health',
-  RAMS: 'Risk Assessment Method Statement',
-  SCBA: 'Self Contained Breathing Apparatus',
-  WSH: 'Workplace Safety and Health',
-  MOC: 'Management of Change',
-  ALARP: 'As Low As Reasonably Practicable',
   // Certifications & Standards
   'ISO 45001': 'I-S-O forty-five thousand and one',
   'ISO 9001': 'I-S-O nine thousand and one',
   'ISO 14001': 'I-S-O fourteen thousand and one',
   bizSAFE: 'business SAFE',
-  // Medical & First Aid
-  CPR: 'Cardiopulmonary Resuscitation',
-  AED: 'Automated External Defibrillator',
   // Technology & Digital
   API: 'A-P-I',
   CPU: 'C-P-U',
   GPU: 'G-P-U',
   RAM: 'R-A-M',
   SQL: 'S-Q-L',
-  UI: 'User Interface',
-  UX: 'User Experience',
+  UI: 'U-I',
+  UX: 'U-X',
   PDF: 'P-D-F',
   URL: 'U-R-L'
 };
@@ -244,7 +223,7 @@ export class MicrosoftNeuralTtsService {
    * Intelligent speech-text preparation:
    * - Converts headings into natural teacher introductions
    * - Converts sequential bullet points into smooth, progressive spoken sentences
-   * - Expands technical acronyms (PPE, SOP, OSHA, LOTO, ISO 45001)
+   * - Says acronyms the way people do (OSHA, API, ISO 45001)
    * - Expands units of measurement and percentages
    * - Removes Markdown formatting, citations, code blocks, and symbols
    */

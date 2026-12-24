@@ -30,32 +30,8 @@ async function getTransporter() {
     });
     console.log(`[EmailService] Configured custom SMTP with host: ${SMTP_HOST}`);
   } else {
-    // Create an Ethereal test account or local logging transporter
-    try {
-      const testAccount = await nodemailer.createTestAccount();
-      transporter = nodemailer.createTransport({
-        host: 'smtp.ethereal.email',
-        port: 587,
-        secure: false,
-        auth: {
-          user: testAccount.user,
-          pass: testAccount.pass
-        }
-      });
-      console.log(`[EmailService] Using Ethereal test SMTP account (${testAccount.user}) for credentials delivery.`);
-    } catch (err) {
-      console.warn(`[EmailService] Could not initialize Ethereal test account (${err.message}). Using console logger fallback.`);
-      transporter = {
-        sendMail: async (options) => {
-          console.log('[EmailService:MOCK_SEND]', {
-            to: options.to,
-            subject: options.subject,
-            preview: options.text || options.html
-          });
-          return { messageId: `mock_${Date.now()}` };
-        }
-      };
-    }
+    // No fallback mailbox: these emails carry passwords and reset codes.
+    throw new Error('Email is not set up (SMTP_HOST, SMTP_USER and SMTP_PASS)');
   }
 
   return transporter;
@@ -206,16 +182,11 @@ For security, please change your password after logging in.
       html: htmlContent
     });
 
-    const previewUrl = nodemailer.getTestMessageUrl ? nodemailer.getTestMessageUrl(info) : null;
     console.log(`[EmailService] Admin credentials email sent to ${adminEmail} (MessageId: ${info.messageId})`);
-    if (previewUrl) {
-      console.log(`[EmailService] Test message preview URL: ${previewUrl}`);
-    }
 
     return {
       success: true,
-      messageId: info.messageId,
-      previewUrl
+      messageId: info.messageId
     };
   } catch (error) {
     console.error(`[EmailService] Failed to send credentials email to ${adminEmail}:`, error);
@@ -326,21 +297,16 @@ If you did not request this reset, please ignore this email.
     const info = await mailTransporter.sendMail({
       from: fromAddress,
       to: adminEmail,
-      subject: `SkillBridge Password Reset Code: ${resetCode}`,
+      subject: 'Your SkillBridge password reset code',
       text: textContent,
       html: htmlContent
     });
 
-    const previewUrl = nodemailer.getTestMessageUrl ? nodemailer.getTestMessageUrl(info) : null;
-    console.log(`[EmailService] Password reset email sent to ${adminEmail} (Code: ${resetCode}, MessageId: ${info.messageId})`);
-    if (previewUrl) {
-      console.log(`[EmailService] Test message preview URL: ${previewUrl}`);
-    }
+    console.log(`[EmailService] Password reset email sent to ${adminEmail} (MessageId: ${info.messageId})`);
 
     return {
       success: true,
-      messageId: info.messageId,
-      previewUrl
+      messageId: info.messageId
     };
   } catch (error) {
     console.error(`[EmailService] Failed to send password reset email to ${adminEmail}:`, error);

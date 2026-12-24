@@ -126,7 +126,7 @@ function verifyStepPose(stepId, pose) {
 const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
   const [stepIndex, setStepIndex] = useState(0)
   const [sessionData, setSessionData] = useState(null)
-  const [statusMessage, setStatusMessage] = useState('Initializing Face Landmarker...')
+  const [statusMessage, setStatusMessage] = useState('Starting the camera...')
   const [feedbackColor, setFeedbackColor] = useState('amber') // 'amber' | 'emerald' | 'rose'
   const [holdProgress, setHoldProgress] = useState(0)
   const [completedSteps, setCompletedSteps] = useState({})
@@ -521,19 +521,19 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-navy/70 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-navy/70 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="face-enrollment-title"
     >
-      <div className="relative w-full max-w-[460px] rounded-3xl border border-line bg-panel p-5 sm:p-6 shadow-2xl animate-rise-in my-auto">
+      <div className="relative w-full max-w-[460px] rounded-3xl border border-line bg-panel p-5 sm:p-6 shadow-2xl my-auto">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
             <h2 id="face-enrollment-title" className="font-display text-base sm:text-lg font-bold text-fg">
-              Face Registration
+              Face registration
             </h2>
-            <p className="mt-0.5 text-[11px] text-muted">
+            <p className="mt-0.5 text-xs text-muted">
               {Object.keys(completedSteps).length} of {ENROLLMENT_STEPS.length} complete
             </p>
           </div>
@@ -565,17 +565,17 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
           {/* Alignment Oval Frame Guide + Laser Sweep */}
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
             <div
-              className={`relative h-[195px] w-[154px] rounded-[50%] border-2 sm:border-[2.5px] transition-colors duration-300 shadow-[0_0_24px_rgba(0,0,0,0.6)] ${
+              className={`relative h-[195px] w-[154px] rounded-[50%] border-2 sm:border-[2.5px] transition-colors duration-300 ${
                 feedbackColor === 'emerald'
-                  ? 'border-emerald-400 shadow-[0_0_24px_rgba(52,211,153,0.45)]'
+                  ? 'border-emerald-400'
                   : feedbackColor === 'rose'
-                  ? 'border-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.45)]'
-                  : 'border-orange-400/90 shadow-[0_0_24px_rgba(249,115,22,0.3)]'
+                  ? 'border-rose-500'
+                  : 'border-orange-400/90'
               }`}
             >
               {currentStep.id === 'look_up' && (
                 <div className="absolute -top-3 inset-x-0 flex justify-center">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-0.5 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-navy px-2.5 py-0.5 text-xs text-white font-semibold shadow-md border border-white/20">
                     <span className="text-xs leading-none">↑</span>
                     <span>Up</span>
                   </span>
@@ -583,7 +583,7 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
               )}
               {currentStep.id === 'turn_left' && (
                 <div className="absolute -left-5 inset-y-0 flex items-center">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-1 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-navy px-2.5 py-1 text-xs text-white font-semibold shadow-md border border-white/20">
                     <span className="text-xs leading-none">←</span>
                     <span>Left</span>
                   </span>
@@ -591,15 +591,15 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
               )}
               {currentStep.id === 'turn_right' && (
                 <div className="absolute -right-5 inset-y-0 flex items-center">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-1 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-navy px-2.5 py-1 text-xs text-white font-semibold shadow-md border border-white/20">
                     <span>Right</span>
-                    <span className="text-xs leading-none">→</span>
+
                   </span>
                 </div>
               )}
               {currentStep.id === 'look_down' && (
                 <div className="absolute -bottom-3 inset-x-0 flex justify-center">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#0e2246] px-2.5 py-0.5 text-[11px] text-white font-semibold shadow-md border border-white/20">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-navy px-2.5 py-0.5 text-xs text-white font-semibold shadow-md border border-white/20">
                     <span className="text-xs leading-none">↓</span>
                     <span>Down</span>
                   </span>
@@ -610,7 +610,7 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
 
           {/* Circular Hold Progress Bar (SVG ring) */}
           {holdProgress > 0 && !isVerifying && (
-            <div className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-1.5 bg-navy/85 backdrop-blur-md px-2.5 py-1 rounded-full border border-line">
+            <div className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-1.5 bg-navy/85 px-2.5 py-1 rounded-full border border-line">
               <svg className="h-4 w-4 -rotate-90" viewBox="0 0 36 36">
                 <path
                   className="text-slate-700"
@@ -629,17 +629,17 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
                   d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                 />
               </svg>
-              <span className="text-[11px] font-semibold text-emerald-400">Holding...</span>
+              <span className="text-xs font-semibold text-emerald-400">Holding...</span>
             </div>
           )}
 
           {/* Verifying Overlay */}
           {isVerifying && (
-            <div className="absolute inset-0 grid place-items-center bg-navy/85 backdrop-blur-md">
+            <div className="absolute inset-0 grid place-items-center bg-navy/85">
               <div className="flex flex-col items-center gap-2 text-center px-4">
                 <div className="h-8 w-8 animate-spin rounded-full border-2 border-sky border-t-transparent" />
-                <p className="font-display text-sm font-semibold text-fg">Verifying Face</p>
-                <p className="text-[11px] text-muted max-w-xs">
+                <p className="font-display text-sm font-semibold text-fg">Verifying face</p>
+                <p className="text-xs text-muted max-w-xs">
                   Processing enrollment, please hold still...
                 </p>
               </div>
@@ -648,7 +648,7 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
 
           {/* Loading Model Overlay */}
           {isModelLoading && (
-            <div className="absolute inset-0 grid place-items-center bg-navy/90 backdrop-blur-sm">
+            <div className="absolute inset-0 grid place-items-center bg-navy/90">
               <div className="flex flex-col items-center gap-2 text-center">
                 <div className="h-7 w-7 animate-spin rounded-full border-2 border-sky border-t-transparent" />
                 <p className="text-xs font-medium text-fg">Starting camera...</p>
@@ -664,18 +664,18 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
               ? 'border-ok/30 bg-ok/10 text-ok'
               : feedbackColor === 'rose'
               ? 'border-rose-500/30 bg-rose-500/10 text-rose-400'
-              : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              : 'border-amber-500/30 bg-amber-500/10 text-orange-800'
           }`}
         >
           <p className="text-xs font-semibold">{statusMessage}</p>
-          <p className="mt-0.5 text-[11px] opacity-80">{currentStep.instruction}</p>
+          <p className="mt-0.5 text-xs opacity-80">{currentStep.instruction}</p>
         </div>
 
         {/* Camera Error Message */}
         {cameraError && (
           <div className="mt-2.5 rounded-lg border border-danger/25 bg-danger/10 p-2 text-center text-xs text-danger">
-            <p className="font-semibold">Enrollment Error</p>
-            <p className="mt-0.5 text-[11px]">{cameraError}</p>
+            <p className="font-semibold">Enrollment error</p>
+            <p className="mt-0.5 text-xs">{cameraError}</p>
           </div>
         )}
 
@@ -695,7 +695,7 @@ const FaceEnrollmentModal = ({ isOpen, onClose, onEnrollmentComplete }) => {
             <button
               type="button"
               onClick={restartEnrollment}
-              className="flex-1 cursor-pointer rounded-lg border-0 bg-sky px-3 py-2 text-xs font-semibold text-white shadow transition hover:brightness-105"
+              className="flex-1 cursor-pointer rounded-lg border-0 bg-navy px-3 py-2 text-xs font-semibold text-white shadow transition hover:brightness-105"
             >
               Retry
             </button>

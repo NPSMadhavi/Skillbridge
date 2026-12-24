@@ -125,6 +125,7 @@ async function runSecurityTests() {
   let authRateLimitTriggered = false;
   const testIp = '192.168.1.99';
   const dummyRes = {
+    once: () => {}, // the login limiter waits for the response to finish
     setHeader: () => {},
     getHeader: () => {},
     status: (code) => {
@@ -133,18 +134,19 @@ async function runSecurityTests() {
     }
   };
 
-  // Test authRateLimiter (limit is 20)
-  for (let i = 0; i < 22; i++) {
+  // Test the per-account login limit (10 failed attempts)
+  for (let i = 0; i < 12; i++) {
     const dummyReq = {
       ip: testIp,
       method: 'POST',
       path: '/api/v1/auth/login',
+      body: { email: 'limit-test@example.com' },
       headers: { 'x-forwarded-for': testIp },
       get: (h) => (h === 'x-forwarded-for' ? testIp : null),
       app: { get: () => true }
     };
     await new Promise((resolve) => {
-      authRateLimiter(dummyReq, dummyRes, () => resolve());
+      authRateLimiter[1](dummyReq, dummyRes, () => resolve());
     });
     if (authRateLimitTriggered) break;
   }

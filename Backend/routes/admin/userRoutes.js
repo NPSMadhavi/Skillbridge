@@ -4,6 +4,7 @@ import {
   checkUserExists,
   getUsers,
   getUserProgress,
+  getUserPhoto,
   updateUser,
   deleteUser,
   assignCoursesToUser,
@@ -22,6 +23,7 @@ router.post('/face-enrollment/start', authenticateToken, requireRole(['ADMIN']),
 router.post('/face-enrollment/complete', authenticateToken, requireRole(['ADMIN']), completeFaceEnrollment);
 router.get('/users', authenticateToken, requireRole(['ADMIN']), getUsers);
 router.get('/users/:id/progress', authenticateToken, requireRole(['ADMIN']), getUserProgress);
+router.get('/users/:id/photo', authenticateToken, requireRole(['ADMIN']), getUserPhoto);
 router.put('/users/:id', authenticateToken, requireRole(['ADMIN']), updateUser);
 router.delete('/users/:id', authenticateToken, requireRole(['ADMIN']), deleteUser);
 router.post('/users/:id/assignments', authenticateToken, requireRole(['ADMIN']), assignCoursesToUser);

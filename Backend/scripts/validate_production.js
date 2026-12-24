@@ -77,10 +77,10 @@ async function runProductionTests() {
       `Auth 401 errors are safely mapped ("${formatted401}")`
     );
 
-    const mockSensitiveErr = { response: { status: 500 }, message: 'Failed with key=d52edbbeb11ee8b323282d10fe030b6f71667984d8199b8e4f67ed7513fb7387' };
+    const mockSensitiveErr = { response: { status: 500 }, message: 'Failed with key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' };
     const sanitizedMsg = formatGatewayError(mockSensitiveErr);
     assert(
-      !sanitizedMsg.includes('d52edbbeb11ee8b323282d10fe030b6f71667984d8199b8e4f67ed7513fb7387') && sanitizedMsg.includes('key=***'),
+      !sanitizedMsg.includes('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef') && sanitizedMsg.includes('key=***'),
       `Sensitive tokens and API keys are strictly redacted in error outputs: "${sanitizedMsg}"`
     );
   } catch (err) {

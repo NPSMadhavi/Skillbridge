@@ -147,7 +147,7 @@ export default function AdminManagement() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-xl font-bold text-fg sm:text-2xl">
-            Company Administrators
+            Administrators
           </h1>
           <p className="mt-1 text-xs text-muted sm:text-sm">
             Create and manage administrators for your organization.
@@ -156,12 +156,12 @@ export default function AdminManagement() {
 
         <button
           onClick={handleOpenCreateModal}
-          className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#f06400] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_8px_20px_rgba(240,100,0,0.22)] transition hover:bg-[#e05800]"
+          className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-orange px-4 py-2.5 text-xs font-semibold text-navy transition hover:bg-orange-hot"
         >
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
-          <span>Create Company Admin</span>
+          <span>Add administrator</span>
         </button>
       </div>
 
@@ -180,19 +180,19 @@ export default function AdminManagement() {
         ) : admins.length === 0 ? (
           <div className="p-12 text-center text-muted">
             <p className="font-semibold text-fg">No administrators found.</p>
-            <p className="text-xs mt-1">Click "Create Company Admin" to add an administrator.</p>
+            <p className="text-xs mt-1">Click "Add administrator" to add an administrator.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-line bg-ink/50 text-muted uppercase tracking-wider font-bold text-[11px]">
-                  <th className="py-3.5 px-4">Admin Name</th>
+                <tr className="border-b border-line bg-ink/50 text-muted font-bold text-xs">
+                  <th className="py-3.5 px-4">Admin name</th>
                   <th className="py-3.5 px-4">NRIC / FIN (Unique)</th>
-                  <th className="py-3.5 px-4">Email Address</th>
-                  <th className="py-3.5 px-4">Phone Number</th>
+                  <th className="py-3.5 px-4">Email address</th>
+                  <th className="py-3.5 px-4">Phone number</th>
                   <th className="py-3.5 px-4">Department</th>
-                  <th className="py-3.5 px-4">Registered Date</th>
+                  <th className="py-3.5 px-4">Registered date</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -200,16 +200,16 @@ export default function AdminManagement() {
                 {admins.map((adm) => {
                   const isCurrent = adm.email.toLowerCase() === currentAdminEmail.toLowerCase();
                   return (
-                    <tr key={adm.id} className="hover:bg-ink/40 transition-colors">
+                    <tr key={adm.id}>
                       <td className="py-3.5 px-4 font-semibold text-fg">
                         <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 rounded-full bg-navy text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          <div className="w-7 h-7 rounded-full bg-navy text-white text-xs font-bold flex items-center justify-center shrink-0">
                             {(adm.fullName || adm.email || 'A').slice(0, 2).toUpperCase()}
                           </div>
                           <div>
                             <div className="font-semibold">{adm.fullName || 'Company Admin'}</div>
                             {isCurrent && (
-                              <span className="inline-block mt-0.5 rounded bg-sky/15 px-1.5 py-0.2 text-[10px] font-bold text-sky border border-sky/30">
+                              <span className="inline-block mt-0.5 rounded bg-sky/15 px-1.5 py-0.2 text-xs font-bold text-sky border border-sky/30">
                                 You (Current)
                               </span>
                             )}
@@ -225,7 +225,7 @@ export default function AdminManagement() {
                       <td className="py-3.5 px-4 text-muted">{adm.phone || '—'}</td>
                       <td className="py-3.5 px-4">
                         {adm.department ? (
-                          <span className="rounded bg-line/60 px-2 py-0.5 text-[11px] font-medium text-fg">
+                          <span className="rounded bg-line/60 px-2 py-0.5 text-xs font-medium text-fg">
                             {adm.department}
                           </span>
                         ) : (
@@ -237,12 +237,12 @@ export default function AdminManagement() {
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         {isCurrent ? (
-                          <span className="text-[11px] text-muted italic">Active Session</span>
+                          <span className="text-xs text-muted italic">Active session</span>
                         ) : admins.length <= 1 ? (
-                          <span className="text-[11px] text-muted italic">Sole Admin</span>
+                          <span className="text-xs text-muted italic">Sole admin</span>
                         ) : (
                           <button
-                            title="Remove Administrator"
+                            title="Remove administrator"
                             onClick={() => setDeletingAdmin(adm)}
                             className="p-1.5 text-muted hover:text-rose-500 hover:bg-rose-500/10 rounded-lg border border-line hover:border-rose-300 transition-colors cursor-pointer"
                           >
@@ -265,17 +265,17 @@ export default function AdminManagement() {
       {/* 1. CREATE COMPANY ADMIN MODAL                                  */}
       {/* ============================================================== */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/40 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/40">
           <div className="bg-panel border border-line rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
             <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-panel shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#f06400] shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-orange-700 shrink-0">
                   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
                   </svg>
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-fg">Register Company Admin</h2>
+                  <h2 className="text-base font-bold text-fg">Register company admin</h2>
                   <p className="text-xs text-muted">Provision a new administrator account for your organization.</p>
                 </div>
               </div>
@@ -315,7 +315,7 @@ export default function AdminManagement() {
                     <label className="block text-xs font-semibold text-fg">
                       NRIC / FIN Number <span className="text-rose-500">*</span>
                     </label>
-                    <span className="text-[10px] text-sky font-semibold bg-sky/10 px-2 py-0.2 rounded border border-sky/25">
+                    <span className="text-xs text-sky font-semibold bg-sky/10 px-2 py-0.2 rounded border border-sky/25">
                       Unique to Company
                     </span>
                   </div>
@@ -326,9 +326,9 @@ export default function AdminManagement() {
                     placeholder="e.g. S1234567A"
                     value={form.nricFin}
                     onChange={(e) => setForm({ ...form, nricFin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9) })}
-                    className="w-full px-3.5 py-2.5 bg-ink/60 border border-line rounded-xl text-xs font-mono font-semibold text-sky focus:outline-none focus:border-sky focus:bg-panel tracking-wider"
+                    className="w-full px-3.5 py-2.5 bg-ink/60 border border-line rounded-xl text-xs font-mono font-semibold text-sky focus:outline-none focus:border-sky focus:bg-panel"
                   />
-                  <div className="flex items-center justify-between mt-1 text-[11px]">
+                  <div className="flex items-center justify-between mt-1 text-xs">
                     <span className="text-muted">Fixed 9 characters starting with S, T, F, G, or M.</span>
                     <span className={`font-mono ${form.nricFin.length === 9 ? 'text-ok font-semibold' : 'text-sky'}`}>
                       {form.nricFin.length}/9 chars
@@ -373,10 +373,10 @@ export default function AdminManagement() {
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-fg">
-                        Phone Number
+                        Phone number
                       </label>
                       {form.country && (
-                        <span className="text-[11px] font-mono text-sky flex items-center gap-1">
+                        <span className="text-xs font-mono text-sky flex items-center gap-1">
                           <span>{getCountry(form.country)?.flag}</span>
                           <span className="font-semibold">{getCountryDialCode(form.country)}</span>
                         </span>
@@ -389,7 +389,7 @@ export default function AdminManagement() {
                       onChange={(e) => setForm({ ...form, phone: e.target.value })}
                       className="w-full px-3.5 py-2.5 bg-ink/60 border border-line rounded-xl text-xs text-fg focus:outline-none focus:border-sky focus:bg-panel"
                     />
-                    <p className="text-[11px] text-muted mt-1">
+                    <p className="text-xs text-muted mt-1">
                       {form.country
                         ? `Dial code (${getCountryDialCode(form.country)}) applied for ${form.country}.`
                         : 'Select country to auto-add code (e.g. +65, +91).'}
@@ -436,9 +436,9 @@ export default function AdminManagement() {
                 <button
                   type="submit"
                   disabled={creating}
-                  className="px-5 py-2.5 bg-[#f06400] hover:bg-[#e05800] text-white font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2.5 bg-orange hover:bg-orange-hot text-navy font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
-                  {creating ? <span>Creating Admin...</span> : <span>Create Administrator</span>}
+                  {creating ? <span>Creating admin...</span> : <span>Create administrator</span>}
                 </button>
               </div>
             </form>
@@ -450,9 +450,9 @@ export default function AdminManagement() {
       {/* 2. DELETE ADMIN MODAL                                          */}
       {/* ============================================================== */}
       {deletingAdmin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/40 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/40">
           <div className="bg-panel border border-rose-500/30 rounded-2xl w-full max-w-md shadow-2xl p-6 relative">
-            <h3 className="text-base font-bold text-fg">Remove Administrator</h3>
+            <h3 className="text-base font-bold text-fg">Remove administrator</h3>
             <p className="mt-2 text-xs text-muted leading-relaxed">
               Are you sure you want to remove administrator <strong className="text-fg">{deletingAdmin.fullName || deletingAdmin.email}</strong> (FIN: {deletingAdmin.nricFin || 'N/A'})? They will immediately lose access to this company console.
             </p>

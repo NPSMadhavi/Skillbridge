@@ -557,7 +557,11 @@ export const api = {
     }
     const text = await res.text();
     try {
-      return JSON.parse(text);
+      const token = (getHeaders(true)['Authorization'] || '').replace('Bearer ', '');
+      return JSON.parse(text).map((u) => ({
+        ...u,
+        faceIdData: u.hasPhoto ? `${API_BASE_URL}/admin/users/${u.id}/photo?token=${encodeURIComponent(token)}` : '',
+      }));
     } catch (_) {
       return [];
     }
@@ -693,14 +697,14 @@ export const api = {
     return res.json();
   },
 
-  studentFaceLogin: async (faceIdData, companyCode = 'default') => {
+  studentFaceLogin: async (faceIdData, finNumber, companyCode = 'default') => {
     const res = await fetch(`${API_BASE_URL}/auth/face-login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-tenant-id': companyCode
       },
-      body: JSON.stringify({ faceIdData, companyCode }),
+      body: JSON.stringify({ faceIdData, finNumber, companyCode }),
     });
     if (!res.ok) {
       const err = await res.json();

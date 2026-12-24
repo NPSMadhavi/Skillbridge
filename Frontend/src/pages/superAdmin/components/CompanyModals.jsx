@@ -27,18 +27,18 @@ export function NewCompanyModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0e2246]/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/50">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
         {/* Modal Header (Fixed) */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80 bg-white shrink-0">
           <div className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#f06400] shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-orange-700 shrink-0">
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
               </svg>
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#0f172a]">Register New Company</h2>
+              <h2 className="text-base font-bold text-navy">Register new company</h2>
               <p className="text-xs text-slate-500">
                 Set up a new organization with administrative management.
               </p>
@@ -58,7 +58,7 @@ export function NewCompanyModal({
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
               <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
                 <div className="flex items-center space-x-2 font-bold text-emerald-900 text-sm">
-                  <svg className="w-5 h-5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-5 h-5 text-ok" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
                   <span>Company Successfully Registered!</span>
@@ -68,13 +68,13 @@ export function NewCompanyModal({
                 </p>
               </div>
 
-              <div className="bg-[#edf4fe] border border-blue-100 rounded-xl p-4 space-y-2 text-xs font-mono">
+              <div className="bg-slate-100 border border-blue-100 rounded-xl p-4 space-y-2 text-xs font-mono">
                 <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
-                  <span className="text-slate-500">Company Name:</span>
+                  <span className="text-slate-500">Company name:</span>
                   <span className="text-slate-900 font-bold">{createdResult.name}</span>
                 </div>
                 <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
-                  <span className="text-slate-500">Company Code / Slug:</span>
+                  <span className="text-slate-500">Company code:</span>
                   <span className="text-blue-700 font-bold bg-white px-2 py-0.5 rounded border border-blue-200">
                     {createdResult.code}
                   </span>
@@ -92,7 +92,7 @@ export function NewCompanyModal({
                   <span className="text-slate-800">{createdResult.adminEmail}</span>
                 </div>
                 <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
-                  <span className="text-slate-500">Phone Number:</span>
+                  <span className="text-slate-500">Phone number:</span>
                   <span className="text-slate-800">{createdResult.phone}</span>
                 </div>
                 {createdResult.department && (
@@ -115,40 +115,29 @@ export function NewCompanyModal({
                       : 'bg-amber-50 border-amber-200 text-amber-800'
                   }`}>
                     <div className="flex items-center space-x-2">
-                      <span className="text-base">{createdResult.emailStatus.sent ? '✉️' : '⚠️'}</span>
                       <span>
                         {createdResult.emailStatus.sent
                           ? <>Login credentials automatically sent to <strong>{createdResult.adminEmail}</strong>.</>
                           : <>Email delivery status: {createdResult.emailStatus.error || 'Check SMTP configuration'}. Credentials are shown above.</>}
                       </span>
                     </div>
-                    {createdResult.emailStatus.previewUrl && (
-                      <a
-                        href={createdResult.emailStatus.previewUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="ml-2 px-2.5 py-1 bg-white border border-emerald-300 rounded-lg text-emerald-700 font-bold hover:bg-emerald-50 text-[11px]"
-                      >
-                        Preview Email &rarr;
-                      </a>
-                    )}
                   </div>
                 )}
               </div>
 
               <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
                 <span>
-                  💡 Company admins log in at <code>/admin/login</code> with Company Code: <strong>{createdResult.code}</strong>.
+                  Company admins log in at <code>/admin/login</code> with Company Code: <strong>{createdResult.code}</strong>.
                 </span>
                 <button
                   type="button"
                   onClick={() =>
                     onCopy(
-                      `Company: ${createdResult.name}\nCode/Slug: ${createdResult.code}\nDB: ${createdResult.dbName}\nEmail: ${createdResult.adminEmail}\nPassword: ${createdResult.generatedPassword || ''}`,
+                      `Company: ${createdResult.name}\nCompany code: ${createdResult.code}\nDB: ${createdResult.dbName}\nEmail: ${createdResult.adminEmail}\nPassword: ${createdResult.generatedPassword || ''}`,
                       'creds'
                     )
                   }
-                  className="ml-3 px-3 py-1.5 text-xs bg-[#0e2246] hover:bg-[#1a3668] text-white font-medium rounded-lg shrink-0 transition-colors cursor-pointer"
+                  className="ml-3 px-3 py-1.5 text-xs bg-navy hover:bg-navy-mid text-white font-medium rounded-lg shrink-0 transition-colors cursor-pointer"
                 >
                   {copiedKey === 'creds' ? 'Copied!' : 'Copy Info'}
                 </button>
@@ -159,9 +148,9 @@ export function NewCompanyModal({
               <button
                 type="button"
                 onClick={onCloseCreatedResult}
-                className="w-full py-2.5 bg-[#0e2246] hover:bg-[#1a3668] text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer"
+                className="w-full py-2.5 bg-navy hover:bg-navy-mid text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer"
               >
-                Close & View Companies
+                Close & view companies
               </button>
             </div>
           </div>
@@ -174,16 +163,16 @@ export function NewCompanyModal({
                 </div>
               )}
 
-              {/* Section 1: Company Details */}
+              {/* Section 1: Company details */}
               <div className="space-y-4">
-                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
-                  Company Details
+                <h3 className="text-xs font-semibold text-slate-900">
+                  Company details
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Company Name <span className="text-red-500">*</span>
+                      Company name <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="text"
@@ -201,7 +190,7 @@ export function NewCompanyModal({
                           }));
                         }
                       }}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
 
@@ -216,7 +205,7 @@ export function NewCompanyModal({
                       onChange={(e) =>
                         setNewCompany((prev) => ({ ...prev, department: e.target.value }))
                       }
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
                 </div>
@@ -224,14 +213,14 @@ export function NewCompanyModal({
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="block text-xs font-medium text-slate-700">
-                      Company Slug
+                      Company code
                     </label>
                     <button
                       type="button"
                       onClick={onAutoGenerateSlug}
-                      className="text-[11px] font-semibold text-[#f06400] hover:text-[#d95800] cursor-pointer transition-colors"
+                      className="text-xs font-semibold text-orange-700 hover:text-orange-hot cursor-pointer transition-colors"
                     >
-                      Auto Generate
+                      Auto generate
                     </button>
                   </div>
                   <input
@@ -251,16 +240,16 @@ export function NewCompanyModal({
                         ? 'border-red-400 text-red-700 focus:border-red-500 focus:ring-red-100'
                         : slugStatus?.available === true
                           ? 'border-emerald-400 text-slate-900 focus:border-emerald-500 focus:ring-emerald-100'
-                          : 'border-slate-300 text-slate-900 focus:border-[#0e2246] focus:ring-blue-100'
+                          : 'border-slate-300 text-slate-900 focus:border-navy focus:ring-blue-100'
                     }`}
                   />
                   {slugStatus?.message && (
                     <p
-                      className={`mt-1 text-[11px] font-medium ${
+                      className={`mt-1 text-xs font-medium ${
                         slugStatus.available === false
                           ? 'text-red-600'
                           : slugStatus.available === true
-                            ? 'text-emerald-600'
+                            ? 'text-ok'
                             : 'text-slate-500'
                       }`}
                     >
@@ -271,10 +260,10 @@ export function NewCompanyModal({
                 </div>
               </div>
 
-              {/* Section 2: Primary Administrator */}
+              {/* Section 2: Primary administrator */}
               <div className="border-t border-slate-200 pt-5 space-y-4">
-                <h3 className="text-xs font-semibold text-slate-900 uppercase tracking-wide">
-                  Primary Administrator
+                <h3 className="text-xs font-semibold text-slate-900">
+                  Primary administrator
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -290,7 +279,7 @@ export function NewCompanyModal({
                       onChange={(e) =>
                         setNewCompany((prev) => ({ ...prev, fullName: e.target.value }))
                       }
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
 
@@ -299,7 +288,7 @@ export function NewCompanyModal({
                       <label className="block text-xs font-medium text-slate-700">
                         NRIC / FIN <span className="text-red-500">*</span>
                       </label>
-                      <span className={`text-[11px] font-mono ${(newCompany.nricFin || '').length === 9 ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>
+                      <span className={`text-xs font-mono ${(newCompany.nricFin || '').length === 9 ? 'text-ok font-semibold' : 'text-slate-400'}`}>
                         {(newCompany.nricFin || '').length}/9
                       </span>
                     </div>
@@ -315,7 +304,7 @@ export function NewCompanyModal({
                           nricFin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9)
                         }))
                       }
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100 tracking-wider"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
                 </div>
@@ -333,13 +322,13 @@ export function NewCompanyModal({
                       onChange={(e) =>
                         setNewCompany((prev) => ({ ...prev, email: e.target.value }))
                       }
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-blue-100"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Phone Number <span className="text-red-500">*</span>
+                      Phone number <span className="text-red-500">*</span>
                     </label>
                     <PhoneInputWithCountry
                       value={newCompany.phone}
@@ -362,7 +351,7 @@ export function NewCompanyModal({
                     onChange={(e) =>
                       setNewCompany((prev) => ({ ...prev, adminPassword: e.target.value }))
                     }
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0e2246] focus:ring-2 focus:ring-blue-100 font-mono"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-blue-100 font-mono"
                   />
                 </div>
               </div>
@@ -380,7 +369,7 @@ export function NewCompanyModal({
               <button
                 type="submit"
                 disabled={creating}
-                className="px-5 py-2.5 bg-[#f06400] hover:bg-[#e05800] text-white font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50 cursor-pointer"
+                className="px-5 py-2.5 bg-orange hover:bg-orange-hot text-navy font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50 cursor-pointer"
               >
                 {creating ? (
                   <>
@@ -388,7 +377,7 @@ export function NewCompanyModal({
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                     </svg>
-                    <span>Creating Dedicated Database...</span>
+                    <span>Creating dedicated database...</span>
                   </>
                 ) : (
                   <span>Create Company & Database</span>
@@ -417,7 +406,7 @@ export function EditCompanyModal({
   if (!isOpen || !editingCompany) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0e2246]/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/50">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80 bg-white shrink-0">
           <div className="flex items-center space-x-2.5">
@@ -427,7 +416,7 @@ export function EditCompanyModal({
               </svg>
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#0f172a]">Edit Company Profile</h2>
+              <h2 className="text-base font-bold text-navy">Edit company profile</h2>
               <p className="text-xs text-slate-500">Update company metadata and administrator contact info</p>
             </div>
           </div>
@@ -449,9 +438,9 @@ export function EditCompanyModal({
             )}
 
             {/* Immutable Identification Pill */}
-            <div className="bg-[#edf4fe] border border-blue-100 p-3 rounded-xl flex items-center justify-between text-xs font-mono">
+            <div className="bg-slate-100 border border-blue-100 p-3 rounded-xl flex items-center justify-between text-xs font-mono">
               <div>
-                <span className="text-slate-500">Slug: </span>
+                <span className="text-slate-500">Company code: </span>
                 <span className="text-blue-700 font-bold">{editingCompany.code}</span>
               </div>
               <div>
@@ -461,7 +450,7 @@ export function EditCompanyModal({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Company Name</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Company name</label>
               <input
                 type="text"
                 required
@@ -498,7 +487,7 @@ export function EditCompanyModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Primary Admin Full Name</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Primary admin full name</label>
                 <input
                   type="text"
                   required
@@ -511,7 +500,7 @@ export function EditCompanyModal({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-slate-700">NRIC / FIN Number</label>
-                  <span className={`text-[11px] font-mono ${(editingCompany.nricFin || '').length === 9 ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>
+                  <span className={`text-xs font-mono ${(editingCompany.nricFin || '').length === 9 ? 'text-ok font-semibold' : 'text-slate-400'}`}>
                     {(editingCompany.nricFin || '').length}/9 chars
                   </span>
                 </div>
@@ -521,14 +510,14 @@ export function EditCompanyModal({
                   maxLength={9}
                   value={editingCompany.nricFin}
                   onChange={(e) => setEditingCompany({ ...editingCompany, nricFin: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9) })}
-                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100 tracking-wider"
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Admin Email Address</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Admin email address</label>
                 <input
                   type="email"
                   required
@@ -540,8 +529,8 @@ export function EditCompanyModal({
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700">Phone Number</label>
-                  <span className="text-[11px] text-blue-600 font-medium">Select country code</span>
+                  <label className="block text-xs font-semibold text-slate-700">Phone number</label>
+                  <span className="text-xs text-blue-600 font-medium">Select country code</span>
                 </div>
                 <PhoneInputWithCountry
                   value={editingCompany.phone}
@@ -558,7 +547,7 @@ export function EditCompanyModal({
                 <label className="block text-xs font-semibold text-slate-700">
                   New Password <span className="text-slate-400 font-normal">(Optional)</span>
                 </label>
-                <span className="text-[11px] text-slate-500">Leave blank to keep existing password</span>
+                <span className="text-xs text-slate-500">Leave blank to keep existing password</span>
               </div>
               <input
                 type="text"
@@ -583,7 +572,7 @@ export function EditCompanyModal({
               disabled={updating}
               className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50 cursor-pointer"
             >
-              {updating ? <span>Saving Changes...</span> : <span>Save Company Changes</span>}
+              {updating ? <span>Saving changes...</span> : <span>Save company changes</span>}
             </button>
           </div>
         </form>
@@ -610,7 +599,7 @@ export function DeleteCompanyModal({
   if (!isOpen || !deletingCompany) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0e2246]/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/50">
       <div className="bg-white border border-red-200 rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
         <div className="flex items-center justify-between px-6 py-4 border-b border-red-100 bg-white shrink-0">
           <div className="flex items-center space-x-2.5">
@@ -620,8 +609,8 @@ export function DeleteCompanyModal({
               </svg>
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#0f172a]">Delete Company Tenant</h2>
-              <p className="text-xs text-red-600 font-semibold">Irreversible Action</p>
+              <h2 className="text-base font-bold text-navy">Delete company</h2>
+              <p className="text-xs text-red-600 font-semibold">Irreversible action</p>
             </div>
           </div>
           <button
@@ -651,7 +640,7 @@ export function DeleteCompanyModal({
                 <span className="text-blue-700 font-bold">{deletingCompany.code}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Company Name:</span>
+                <span className="text-slate-500">Company name:</span>
                 <span className="text-slate-800 font-bold">{deletingCompany.name}</span>
               </div>
             </div>
@@ -696,7 +685,7 @@ export function DeleteCompanyModal({
               disabled={deleting || deleteConfirmationInput.trim() !== deletingCompany.code}
               className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
-              {deleting ? <span>Deleting & Dropping DB...</span> : <span>Permanently Delete</span>}
+              {deleting ? <span>Deleting...</span> : <span>Permanently delete</span>}
             </button>
           </div>
         </form>
@@ -721,18 +710,18 @@ export function InspectDatabaseModal({
   if (!isOpen || !viewingCompany) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0e2246]/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/50">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80 bg-white shrink-0">
           <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-[#0e2246] shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-navy shrink-0">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
               </svg>
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#0f172a]">Company Profile Details</h2>
+              <h2 className="text-base font-bold text-navy">Company profile details</h2>
               <p className="text-xs text-slate-500 font-mono">Code: {viewingCompany.code}</p>
             </div>
           </div>
@@ -746,13 +735,13 @@ export function InspectDatabaseModal({
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-3.5 text-xs font-mono">
-          <div className="bg-[#edf4fe] border border-blue-100 rounded-xl p-4 space-y-2.5">
+          <div className="bg-slate-100 border border-blue-100 rounded-xl p-4 space-y-2.5">
             <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
-              <span className="text-slate-500">Company Name:</span>
+              <span className="text-slate-500">Company name:</span>
               <span className="text-slate-900 font-bold">{viewingCompany.name}</span>
             </div>
             <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
-              <span className="text-slate-500">Slug / Tenant Code:</span>
+              <span className="text-slate-500">Company code:</span>
               <span className="text-blue-700 font-bold bg-white px-2 py-0.5 rounded border border-blue-200">
                 {viewingCompany.code}
               </span>
@@ -776,7 +765,7 @@ export function InspectDatabaseModal({
               <span className="text-slate-800">{viewingCompany.adminEmail}</span>
             </div>
             <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
-              <span className="text-slate-500">Phone Number:</span>
+              <span className="text-slate-500">Phone number:</span>
               <span className="text-slate-800">{viewingCompany.phone || '—'}</span>
             </div>
             <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
@@ -797,7 +786,7 @@ export function InspectDatabaseModal({
               onClick={onSwitchToEdit}
               className="px-3.5 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
             >
-              Edit Company Profile
+              Edit company profile
             </button>
             {onOpenChangePassword && (
               <button
@@ -805,15 +794,14 @@ export function InspectDatabaseModal({
                 onClick={onOpenChangePassword}
                 className="px-3.5 py-2 text-xs font-semibold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors cursor-pointer flex items-center space-x-1.5"
               >
-                <span>🔑</span>
-                <span>Change Admin Password</span>
+                <span>Change admin password</span>
               </button>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold bg-[#0e2246] hover:bg-[#1a3668] text-white rounded-xl transition-colors cursor-pointer"
+            className="px-4 py-2 text-xs font-semibold bg-navy hover:bg-navy-mid text-white rounded-xl transition-colors cursor-pointer"
           >
             Close
           </button>
@@ -838,18 +826,18 @@ export function CreateSuperAdminModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0e2246]/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/50">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80 bg-white shrink-0">
           <div className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#f06400] shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-orange-700 shrink-0">
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
               </svg>
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#0f172a]">Add Super Administrator</h2>
+              <h2 className="text-base font-bold text-navy">Add super administrator</h2>
               <p className="text-xs text-slate-500">
                 Grant full platform and tenant control-plane access.
               </p>
@@ -873,7 +861,7 @@ export function CreateSuperAdminModal({
               </div>
             )}
 
-            <div className="bg-[#edf4fe] border border-blue-100 rounded-xl p-3 text-xs text-slate-600 flex items-start gap-2.5">
+            <div className="bg-slate-100 border border-blue-100 rounded-xl p-3 text-xs text-slate-600 flex items-start gap-2.5">
               <svg className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -923,7 +911,7 @@ export function CreateSuperAdminModal({
                 onChange={(e) => setFormData((prev) => ({ ...prev, password: e.target.value }))}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100 transition-all"
               />
-              <p className="text-[11px] text-slate-400 mt-1">Must be at least 6 characters long.</p>
+              <p className="text-xs text-slate-400 mt-1">Must be at least 6 characters long.</p>
             </div>
           </div>
 
@@ -939,7 +927,7 @@ export function CreateSuperAdminModal({
             <button
               type="submit"
               disabled={creating}
-              className="px-5 py-2.5 bg-[#f06400] hover:bg-[#d85800] text-white font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50 cursor-pointer"
+              className="px-5 py-2.5 bg-orange hover:bg-orange-hot text-navy font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center space-x-2 disabled:opacity-50 cursor-pointer"
             >
               {creating ? (
                 <>
@@ -947,10 +935,10 @@ export function CreateSuperAdminModal({
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                   </svg>
-                  <span>Creating Admin...</span>
+                  <span>Creating admin...</span>
                 </>
               ) : (
-                <span>Create Super Admin</span>
+                <span>Create super admin</span>
               )}
             </button>
           </div>
@@ -1072,18 +1060,18 @@ Login URL: ${loginUrl}`;
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#0e2246]/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-navy/50">
       <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden relative">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80 bg-white shrink-0">
           <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-orange-800 shrink-0">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
               </svg>
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#0f172a]">Change Admin Password</h2>
+              <h2 className="text-base font-bold text-navy">Change admin password</h2>
               <p className="text-xs text-slate-500">Manage credentials for {company.name}</p>
             </div>
           </div>
@@ -1100,14 +1088,13 @@ Login URL: ${loginUrl}`;
         {result ? (
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start space-x-2.5">
-              <span className="text-base">✅</span>
               <div>
                 <p className="font-bold text-emerald-900">Password Changed Successfully!</p>
                 <p className="mt-0.5 text-emerald-700">The administrative password has been updated in the tenant database.</p>
               </div>
             </div>
 
-            <div className="bg-[#edf4fe] border border-blue-100 rounded-xl p-4 space-y-2 text-xs font-mono">
+            <div className="bg-slate-100 border border-blue-100 rounded-xl p-4 space-y-2 text-xs font-mono">
               <div className="flex justify-between items-center py-1 border-b border-blue-200/60">
                 <span className="text-slate-500">Company:</span>
                 <span className="text-slate-900 font-bold">{company.name}</span>
@@ -1134,23 +1121,12 @@ Login URL: ${loginUrl}`;
                     : 'bg-amber-50 border-amber-200 text-amber-800'
                 }`}>
                   <span className="flex items-center space-x-1.5">
-                    <span>{result.emailStatus.success !== false ? '✉️' : '⚠️'}</span>
                     <span>
                       {result.emailStatus.success !== false
                         ? `Credentials sent to ${selectedAdmin.email}.`
                         : `Email notification: ${result.emailStatus.error || 'Check SMTP configuration'}`}
                     </span>
                   </span>
-                  {result.emailStatus.previewUrl && (
-                    <a
-                      href={result.emailStatus.previewUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ml-2 px-2 py-0.5 bg-white border border-emerald-300 rounded text-emerald-700 font-bold hover:bg-emerald-50 text-[11px]"
-                    >
-                      Preview Email &rarr;
-                    </a>
-                  )}
                 </div>
               )}
             </div>
@@ -1159,9 +1135,8 @@ Login URL: ${loginUrl}`;
               <button
                 type="button"
                 onClick={handleCopy}
-                className="w-full py-2.5 bg-[#0e2246] hover:bg-[#1a3668] text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
+                className="w-full py-2.5 bg-navy hover:bg-navy-mid text-white rounded-xl font-semibold text-xs transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
               >
-                <span>{copied ? '✓' : '📋'}</span>
                 <span>{copied ? 'Copied Credentials to Clipboard!' : 'Copy Login Credentials'}</span>
               </button>
             </div>
@@ -1176,13 +1151,13 @@ Login URL: ${loginUrl}`;
               )}
 
               {/* Company Info Banner */}
-              <div className="bg-[#edf4fe] border border-blue-100 p-3.5 rounded-xl flex items-center justify-between text-xs font-mono">
+              <div className="bg-slate-100 border border-blue-100 p-3.5 rounded-xl flex items-center justify-between text-xs font-mono">
                 <div>
                   <span className="text-slate-500">Company: </span>
                   <span className="text-slate-900 font-bold">{company.name}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500">Slug: </span>
+                  <span className="text-slate-500">Company code: </span>
                   <span className="text-blue-700 font-bold">{company.code}</span>
                 </div>
               </div>
@@ -1190,7 +1165,7 @@ Login URL: ${loginUrl}`;
               {/* Administrator Selection */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Select Company Administrator
+                  Select company administrator
                 </label>
                 {loadingAdmins ? (
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center space-x-2">
@@ -1212,7 +1187,7 @@ Login URL: ${loginUrl}`;
                 ) : (
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs">
                     <p className="font-semibold text-slate-900">{selectedAdmin.fullName || 'Primary Administrator'}</p>
-                    <p className="text-slate-600 font-mono text-[11px] mt-0.5">{selectedAdmin.email}</p>
+                    <p className="text-slate-600 font-mono text-xs mt-0.5">{selectedAdmin.email}</p>
                   </div>
                 )}
               </div>
@@ -1226,10 +1201,9 @@ Login URL: ${loginUrl}`;
                   <button
                     type="button"
                     onClick={handleAutoGenerate}
-                    className="text-[11px] font-semibold text-[#f06400] hover:text-[#e05800] flex items-center space-x-1 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-2.5 py-0.5 rounded-lg cursor-pointer transition-colors"
+                    className="text-xs font-semibold text-orange-700 hover:text-orange-hot flex items-center space-x-1 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-2.5 py-0.5 rounded-lg cursor-pointer transition-colors"
                   >
-                    <span>⚡</span>
-                    <span>Auto Generate</span>
+                    <span>Auto generate</span>
                   </button>
                 </div>
                 <div className="relative">
@@ -1248,10 +1222,10 @@ Login URL: ${loginUrl}`;
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer p-1"
                     title={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showPassword ? '🙈' : '👁️'}
+                    {showPassword ? 'Hide' : 'Show'}
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1">Must be at least 6 characters long.</p>
+                <p className="text-xs text-slate-400 mt-1">Must be at least 6 characters long.</p>
               </div>
 
               {/* Options */}
@@ -1261,7 +1235,7 @@ Login URL: ${loginUrl}`;
                     type="checkbox"
                     checked={sendEmail}
                     onChange={(e) => setSendEmail(e.target.checked)}
-                    className="w-4 h-4 text-[#0e2246] rounded border-slate-300 focus:ring-blue-400"
+                    className="w-4 h-4 text-navy rounded border-slate-300 focus:ring-blue-400"
                   />
                   <span>Email the new credentials to the administrator ({selectedAdmin.email})</span>
                 </label>
@@ -1271,7 +1245,7 @@ Login URL: ${loginUrl}`;
                     type="checkbox"
                     checked={mustChangePassword}
                     onChange={(e) => setMustChangePassword(e.target.checked)}
-                    className="w-4 h-4 text-[#0e2246] rounded border-slate-300 focus:ring-blue-400"
+                    className="w-4 h-4 text-navy rounded border-slate-300 focus:ring-blue-400"
                   />
                   <span>Require admin to change password on their next login</span>
                 </label>
@@ -1298,10 +1272,10 @@ Login URL: ${loginUrl}`;
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                     </svg>
-                    <span>Updating Password...</span>
+                    <span>Updating password...</span>
                   </>
                 ) : (
-                  <span>Update Admin Password</span>
+                  <span>Update admin password</span>
                 )}
               </button>
             </div>

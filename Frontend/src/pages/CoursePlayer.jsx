@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect, useRef } from 'react'
 import { api } from '../services/api'
 import VoiceTutorManager, { TutorState, containsStrictWakeWord, containsWakeWord, extractQuestionFromWakeWord, isNoiseOrHallucination, isDanglingFragment } from '../services/voiceTutorService'
 import logo from '../assets/SkillBridge_AI.png'
-import { persistLanguageSelection, readStoredLanguageCode, textMatchesLanguage } from '../utils/language'
+import { LANGUAGE_OPTIONS, persistLanguageSelection, readStoredLanguageCode, textMatchesLanguage } from '../utils/language'
 import { cleanUnsupportedWords, cleanForSpeech as cleanSpeechUtil, stripSlidePlaceholders } from '../utils/textCleaner'
 import { buildTeacherLectureSentences } from '../utils/teacherNarrator'
 import { getStudentUser } from '../utils/authSession'
@@ -10,22 +10,26 @@ import { nextPartQuestion, soundsLike } from '../utils/lessonVideo'
 import LipSyncAvatar from '../components/avatar/LipSyncAvatar'
 import { VideoCheckOverlay } from '../components/player/LiveClassStage'
 
+// Scrolls only the list around the element. scrollIntoView also moves the page, which on a phone
+// opened the lesson at the chat instead of the video.
+const scrollInsideList = (element) => {
+  const list = element?.closest('.overflow-y-auto')
+  list?.scrollBy({ top: element.getBoundingClientRect().top - list.getBoundingClientRect().top, behavior: 'smooth' })
+}
+
+const LockIcon = () => (
+  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" role="img" aria-label="Locked">
+    <rect x="5" y="11" width="14" height="9" rx="1.5" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" strokeLinecap="round" />
+  </svg>
+)
+
 const CourseBookIcon = ({ className = "h-5 w-5" }) => (
   <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
     <rect x="4.5" y="3.5" width="15" height="17" rx="2.5" />
     <path d="M4.5 16.5h15" />
   </svg>
 )
-
-const LANGUAGES = [
-  { value: 'en', label: 'English', code: 'EN', native: 'English' },
-  { value: 'zh', label: 'Chinese (中文)', code: 'ZH', native: '中文' },
-  { value: 'ms', label: 'Malay (Bahasa Melayu)', code: 'MS', native: 'Bahasa Melayu' },
-  { value: 'ta', label: 'Tamil (தமிழ்)', code: 'TA', native: 'தமிழ்' },
-  { value: 'bn', label: 'Bangla (বাংলা)', code: 'BN', native: 'বাংলা' },
-  { value: 'te', label: 'Telugu (తెలుగు)', code: 'TE', native: 'తెలుగు' },
-  { value: 'hi', label: 'Hindi (हिन्दी)', code: 'HI', native: 'हिन्दी' },
-];
 
 const SPEECH_LANGUAGES = {
   en: 'en-US',
@@ -281,10 +285,10 @@ const CoursePlayer = ({
   })
 
   const currentLangObj = useMemo(() => {
-    return LANGUAGES.find(l => l.value === selectedLanguageCode) || LANGUAGES[0]
+    return LANGUAGE_OPTIONS.find(l => l.value === selectedLanguageCode) || LANGUAGE_OPTIONS[0]
   }, [selectedLanguageCode])
 
-  const preferredLanguage = currentLangObj.label
+  const preferredLanguage = currentLangObj.name
   const preferredVoiceLangCode = currentLangObj.value
   const speechRecognitionLang = SPEECH_LANGUAGES[selectedLanguageCode] || 'en-US'
 
@@ -294,7 +298,7 @@ const CoursePlayer = ({
   const [explanationError, setExplanationError] = useState(false)
 
   const handleLanguageChange = (newLangCode) => {
-    const langObj = LANGUAGES.find(l => l.value === newLangCode) || LANGUAGES[0]
+    const langObj = LANGUAGE_OPTIONS.find(l => l.value === newLangCode) || LANGUAGE_OPTIONS[0]
     if (langObj.value === selectedLanguageCode) return
     explanationRequest.current++
 
@@ -481,14 +485,9 @@ const CoursePlayer = ({
       } catch (e) { }
 
       if (course?.id) {
-        const lessonsCount = course.lessons?.length || (course.curriculum?.length || 1);
-        const calcPct = Math.min(100, Math.max(0, Math.round((uniqueLessonIds.length / lessonsCount) * 100)));
-        const isDone = uniqueLessonIds.length >= lessonsCount;
         api.saveCourseProgress(course.id, {
           completedLessonId: String(lessonId),
-          completedLessonIds: uniqueLessonIds,
-          progress: calcPct,
-          completed: isDone
+          completedLessonIds: uniqueLessonIds
         }).catch(err => console.warn('Failed to save course progress to DB:', err.message))
       }
       return updated
@@ -548,8 +547,9 @@ const CoursePlayer = ({
       api.getCourseProgress(course.id)
         .then(res => {
           if (res.completedLessonIds && Array.isArray(res.completedLessonIds)) {
-            setCompletedLessons(prev => {
-              const updated = { ...prev }
+            // The server decides what is finished; what this browser remembers is only shown until then.
+            setCompletedLessons(() => {
+              const updated = {}
               res.completedLessonIds.forEach(id => {
                 if (id !== null && id !== undefined) {
                   updated[id] = true
@@ -874,10 +874,7 @@ const CoursePlayer = ({
   useEffect(() => {
     const timer = setTimeout(() => {
       if (activeLessonListRef.current) {
-        activeLessonListRef.current.scrollIntoView({
-          behavior: 'smooth',
-          block: 'start'
-        })
+        scrollInsideList(activeLessonListRef.current)
       }
     }, 150)
     return () => clearTimeout(timer)
@@ -908,7 +905,7 @@ const CoursePlayer = ({
 
   // Auto-scroll chat to latest message
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    scrollInsideList(chatEndRef.current)
   }, [chatMessages, chatLoading])
 
   // Keep refs in sync with state
@@ -1082,14 +1079,14 @@ const CoursePlayer = ({
       playingRef.current = true;
       setPlaying(true);
       wasLecturePlayingRef.current = false;
-      setVoiceStatusText('▶️ Resuming lecture from where you left off...');
+      setVoiceStatusText('Resuming lecture from where you left off...');
       setTimeout(() => {
         if (isMountedRef.current) setVoiceStatusText('');
       }, 2500);
     } else if (wasVideoPlayingRef.current) {
       wasVideoPlayingRef.current = false;
       videoPlayerRef.current?.play?.().catch(() => {});
-      setVoiceStatusText('▶️ Resuming AI video...');
+      setVoiceStatusText('Resuming AI video...');
       setTimeout(() => {
         if (isMountedRef.current) setVoiceStatusText('');
       }, 2500);
@@ -1163,7 +1160,7 @@ const CoursePlayer = ({
       vm.resetFollowUpTimeout()
       try { vm.restartSpeechRecognition?.(true) } catch (_) {}
     }
-    setVoiceStatusText(`🙋 ${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
+    setVoiceStatusText(`${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
   }
 
   // Lesson video: the video reached the end of a beat (its narration ends with the check question).
@@ -1222,7 +1219,7 @@ const CoursePlayer = ({
       vm.resetFollowUpTimeout()
       try { vm.restartSpeechRecognition?.(true) } catch (_) {}
     }
-    setVoiceStatusText(`🙋 ${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
+    setVoiceStatusText(`${aiTutorName} is waiting for your answer: say it, or type it in the chat`)
     return true
   }
 
@@ -1286,7 +1283,7 @@ const CoursePlayer = ({
     setInteractionPhase('THINKING')
     voiceManagerRef.current?.clearFollowUpTimeout?.()
     voiceManagerRef.current?.setState(TutorState.PROCESSING)
-    setVoiceStatusText(`⚡ ${aiTutorName} is checking your answer...`)
+    setVoiceStatusText(`${aiTutorName} is checking your answer...`)
 
     let feedback = ''
     let correct = null
@@ -1663,7 +1660,7 @@ const CoursePlayer = ({
       ACKNOWLEDGMENTS.en;
 
     setVoiceStatusText(
-      `👋 ${aiTutorName}: "${ack}"`
+      `${aiTutorName}: "${ack}"`
     );
 
     let ackCompleted = false;
@@ -1692,7 +1689,7 @@ const CoursePlayer = ({
           vm.restartSpeechRecognition?.(true);
         } catch (e) { }
       }
-      setVoiceStatusText(`👂 Listening for your question…`);
+      setVoiceStatusText(`Listening for your question…`);
     };
 
     // 5.5s Safety Watchdog guarantees onAckEnd ALWAYS fires if audio stalls or fails to start
@@ -1758,7 +1755,7 @@ const CoursePlayer = ({
       } catch (micErr) {
         console.warn('[VOICE] Microphone permission notice on avatar call:', micErr);
         if (micErr.name === 'NotAllowedError' || micErr.name === 'PermissionDeniedError') {
-          setVoiceStatusText('⚠️ Microphone access was denied. Please allow microphone permissions in your browser.');
+          setVoiceStatusText('Microphone access was denied. Please allow microphone permissions in your browser.');
           return;
         }
       }
@@ -1882,7 +1879,7 @@ const CoursePlayer = ({
     // Voice navigation commands
     if (lower === 'resume' || lower === 'continue' || lower === 'play' || lower === 'carry on' || lower === 'back to lecture') {
       const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en
-      setVoiceStatusText(`▶️ ${resumePhrase}`)
+      setVoiceStatusText(`${resumePhrase}`)
       speakAriaAnswer(resumePhrase, () => {
         resumeLectureFromExactPosition()
         voiceManagerRef.current?.returnToSleep()
@@ -1916,7 +1913,7 @@ const CoursePlayer = ({
     if (isDanglingFragment(cleanQuestion)) {
       voiceManagerRef.current?.setState(TutorState.ACTIVE_LISTENING)
       voiceManagerRef.current?.resetFollowUpTimeout()
-      setVoiceStatusText('👂 Still listening… please finish your question')
+      setVoiceStatusText('Still listening… please finish your question')
       return
     }
 
@@ -1993,7 +1990,7 @@ const CoursePlayer = ({
       (sentencesRef.current && sentencesRef.current[currentSentenceIdxRef.current]) ||
       activeLessonRef.current?.title || ''
 
-    setVoiceStatusText(`✨ Question: "${cleanQuestion}"`)
+    setVoiceStatusText(`Question: "${cleanQuestion}"`)
     setChatMessages((prev) => [...prev, { sender: 'user', text: cleanQuestion }])
     setChatLoading(true)
     setInteractionPhase('THINKING')
@@ -2009,7 +2006,7 @@ const CoursePlayer = ({
       const courseIdToUse = course?.id || activeCourseIdRef.current || 'active-course';
       const chatRes = await api.chatWithTutor(courseIdToUse, {
         message: cleanQuestion,
-        courseTitle: course?.title || 'Safety & Operations Course',
+        courseTitle: course?.title || '',
         moduleTitle: activeLessonRef.current?.moduleTitle || activeLessonRef.current?.chapterTitle || '',
         lessonId: activeLessonRef.current?.id,
         lessonTitle: activeLessonRef.current?.title,
@@ -2028,7 +2025,7 @@ const CoursePlayer = ({
       }
       const ariaAnswer = chatRes.text || chatRes.reply || "I'm ready to help with your course questions!"
       setChatMessages((prev) => [...prev, { sender: 'aria', text: ariaAnswer }])
-      setVoiceStatusText(`🎓 ${aiTutorName} is explaining...`)
+      setVoiceStatusText(`${aiTutorName} is explaining...`)
       setInteractionPhase('ANSWERING')
 
       voiceManagerRef.current?.setState(TutorState.ARIA_SPEAKING)
@@ -2041,7 +2038,7 @@ const CoursePlayer = ({
         if (wasLecturePlayingRef.current) {
           setInteractionPhase('RESUMING')
           const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en
-          setVoiceStatusText(`▶️ ${resumePhrase}`)
+          setVoiceStatusText(`${resumePhrase}`)
           setTimeout(() => {
             if (qAbortController.signal.aborted) return;
             speakAriaAnswer(resumePhrase, () => {
@@ -2061,7 +2058,7 @@ const CoursePlayer = ({
               vm.restartSpeechRecognition?.(true);
             } catch (e) { }
           }
-          setVoiceStatusText(`💬 ${aiTutorName} is listening for your next question...`);
+          setVoiceStatusText(`${aiTutorName} is listening for your next question...`);
         }
       })
     } catch (err) {
@@ -2070,12 +2067,12 @@ const CoursePlayer = ({
         return;
       }
       console.error('[VOICE] ARIA AI Tutor chat error:', err)
-      setChatMessages((prev) => [...prev, { sender: 'aria', text: `⚠️ ${err.message || 'The AI tutor is temporarily unavailable. Please try again in a moment.'}` }])
+      setChatMessages((prev) => [...prev, { sender: 'aria', text: `${err.message || 'The AI tutor is temporarily unavailable. Please try again in a moment.'}` }])
       isAnsweringRef.current = false
       setTimeout(() => {
         if (wasLecturePlayingRef.current) {
           const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en
-          setVoiceStatusText(`▶️ ${resumePhrase}`)
+          setVoiceStatusText(`${resumePhrase}`)
           speakAriaAnswer(resumePhrase, () => {
             resumeLectureFromExactPosition()
             voiceManagerRef.current?.returnToSleep()
@@ -2100,7 +2097,7 @@ const CoursePlayer = ({
       return
     }
 
-    setVoiceStatusText(`🎙️ Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
+    setVoiceStatusText(`Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
 
     const onWake = transcript => {
       if (!isMountedRef.current || isAnsweringRef.current) return
@@ -2145,7 +2142,7 @@ const CoursePlayer = ({
                 if (!isWakeDetection && recordedState !== TutorState.SLEEPING) {
                   manager.setState(TutorState.ACTIVE_LISTENING)
                   manager.resetFollowUpTimeout()
-                  setVoiceStatusText(`👂 Still listening… ask your question (or say "${aiWakeWord}")`)
+                  setVoiceStatusText(`Still listening… ask your question (or say "${aiWakeWord}")`)
                   return
                 }
               }
@@ -2192,7 +2189,7 @@ const CoursePlayer = ({
               ) {
                 manager.setState(TutorState.ACTIVE_LISTENING)
                 manager.resetFollowUpTimeout()
-                setVoiceStatusText('👂 Still listening… please continue your question')
+                setVoiceStatusText('Still listening… please continue your question')
               }
               return
             }
@@ -2203,7 +2200,7 @@ const CoursePlayer = ({
             if (manager.state !== TutorState.SLEEPING) {
               manager.returnToSleep()
             }
-            setVoiceStatusText(`😴 Sleeping • Say "${aiWakeWord}" to wake`)
+            setVoiceStatusText(`Sleeping • Say "${aiWakeWord}" to wake`)
           } finally {
             isTranscribingRef.current = false
             const next = manager._pendingAudioCapture
@@ -2225,13 +2222,13 @@ const CoursePlayer = ({
           // Still waiting on a check question: stay paused. The student can say the wake word
           // with their answer, type it, or press Skip.
           if (!checkPendingRef.current.answer) {
-            setVoiceStatusText(`🙋 Say "${aiWakeWord}" and your answer, type it in the chat, or press Skip`)
+            setVoiceStatusText(`Say "${aiWakeWord}" and your answer, type it in the chat, or press Skip`)
           }
           return;
         }
         if (wasLecturePlayingRef.current) {
           const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en
-          setVoiceStatusText(`▶️ ${resumePhrase}`)
+          setVoiceStatusText(`${resumePhrase}`)
           speakAriaAnswer(resumePhrase, () => {
             resumeLectureFromExactPosition()
           })
@@ -2239,7 +2236,7 @@ const CoursePlayer = ({
           // Woken without a question: the video must not stay paused.
           resumeLectureFromExactPosition()
         } else {
-          setVoiceStatusText(`🎙️ Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
+          setVoiceStatusText(`Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
         }
       }
     })
@@ -2248,24 +2245,24 @@ const CoursePlayer = ({
       if (!isMountedRef.current) return;
       setTutorVoiceState(newState)
       if (newState === TutorState.SLEEPING) {
-        setVoiceStatusText(`🎙️ Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
+        setVoiceStatusText(`Always-On Mic Active (${currentLangObj.native}) — Say "${aiWakeWord}" anytime!`)
       } else if (newState === TutorState.WAKE_DETECTED) {
-        setVoiceStatusText(`✨ "${aiWakeWord}" Detected! Waking up...`)
+        setVoiceStatusText(`"${aiWakeWord}" Detected! Waking up...`)
       } else if (newState === TutorState.ARIA_GREETING) {
         const ack = ACKNOWLEDGMENTS[selectedLanguageCode] || ACKNOWLEDGMENTS.en
-        setVoiceStatusText(`👋 ${aiTutorName}: "${ack}"`)
+        setVoiceStatusText(`${aiTutorName}: "${ack}"`)
       } else if (newState === TutorState.ACTIVE_LISTENING) {
-        setVoiceStatusText(`👂 Listening for your question (${currentLangObj.native})...`)
+        setVoiceStatusText(`Listening for your question (${currentLangObj.native})...`)
       } else if (newState === TutorState.PROCESSING) {
-        setVoiceStatusText(`⚡ ${aiTutorName} is searching course knowledge...`)
+        setVoiceStatusText(`${aiTutorName} is searching course knowledge...`)
       } else if (newState === TutorState.ARIA_SPEAKING) {
-        setVoiceStatusText(`🗣️ ${aiTutorName} is explaining...`)
+        setVoiceStatusText(`${aiTutorName} is explaining...`)
       } else if (newState === TutorState.FOLLOW_UP_LISTENING) {
-        setVoiceStatusText('💬 Ask a follow-up question, or wait to resume lecture...')
+        setVoiceStatusText('Ask a follow-up question, or wait to resume lecture...')
       } else if (newState === TutorState.RETURN_TO_SLEEP) {
-        setVoiceStatusText('💤 Returning to standby mode...')
+        setVoiceStatusText('Returning to standby mode...')
       } else if (newState === TutorState.ERROR) {
-        setVoiceStatusText('⚠️ Microphone unavailable or permission denied.')
+        setVoiceStatusText('Microphone unavailable or permission denied.')
       }
     })
 
@@ -2333,14 +2330,13 @@ const CoursePlayer = ({
         return { sentences: items.map(item => item.text), meta: items }
       }
     }
-    const cleanExp = stripSlidePlaceholders(cleanUnsupportedWords(explanation))
-    const teacherSentences = buildTeacherLectureSentences(cleanExp, activeLesson?.title || '', course?.title || '', selectedLanguageCode)
+    const teacherSentences = buildTeacherLectureSentences(explanation, activeLesson?.title || '', course?.title || '')
     const lines = teacherSentences
       .map(s => cleanForSpeech(s))
       .filter(s => s && s.length > 5 && !isNoiseOrHallucination(s))
 
     return { sentences: lines, meta: [] }
-  }, [explanation, lectureBeats, activeLesson?.title, course?.title, selectedLanguageCode])
+  }, [explanation, lectureBeats, activeLesson?.title, course?.title])
   const sentences = lectureScript.sentences
   const liveClassActive = lectureScript.meta.length > 0
   sentenceMetaRef.current = lectureScript.meta
@@ -3015,7 +3011,6 @@ const CoursePlayer = ({
       voiceManagerRef.current.setLecturePlaying(false)
     }
     setLoadingQuiz(true)
-    markLessonCompleted(activeLesson.id)
 
     const currentIdx = course.lessons.findIndex(l => l.id === activeLesson.id)
     const nextLesson = course.lessons[currentIdx + 1]
@@ -3024,9 +3019,9 @@ const CoursePlayer = ({
     try {
       const quizRes = await api.getLessonQuiz(course.id, activeLesson.id, activeLesson.title, selectedLanguageCode)
       setLoadingQuiz(false)
-      onAssessment?.(course, activeLesson, quizRes?.quiz || null, nextLessonId)
+      onAssessment?.(course, activeLesson, quizRes, nextLessonId)
     } catch (err) {
-      console.warn('RAG quiz generation fallback:', err)
+      console.warn('Quiz not ready:', err.message)
       setLoadingQuiz(false)
       onAssessment?.(course, activeLesson, null, nextLessonId)
     }
@@ -3104,7 +3099,7 @@ const CoursePlayer = ({
     setChatMessages(prev => [...prev, { sender: 'user', text: userMsg }])
     setChatLoading(true)
     inConversationModeRef.current = true
-    setVoiceStatusText(`✨ Question: "${userMsg}"`)
+    setVoiceStatusText(`Question: "${userMsg}"`)
 
     // 60s Safety Watchdog prevents permanent answering lock if network or LLM is delayed
     const chatAnsweringWatchdog = setTimeout(() => {
@@ -3122,7 +3117,7 @@ const CoursePlayer = ({
     const courseIdToUse = course?.id || activeCourseIdRef.current || 'active-course';
     api.chatWithTutor(courseIdToUse, {
       message: userMsg,
-      courseTitle: course?.title || 'Safety & Operations Course',
+      courseTitle: course?.title || '',
       lessonId: activeLessonRef.current?.id,
       lessonTitle: activeLessonRef.current?.title,
       currentConcept: currentConceptText,
@@ -3139,7 +3134,7 @@ const CoursePlayer = ({
         }
         const ariaAnswer = res.text || res.reply || "I'm ready to help with your course questions!"
         setChatMessages(prev => [...prev, { sender: 'aria', text: ariaAnswer }])
-        setVoiceStatusText(`🎓 ${aiTutorName} is answering...`)
+        setVoiceStatusText(`${aiTutorName} is answering...`)
         setChatLoading(false)
 
         speakAriaAnswer(ariaAnswer, () => {
@@ -3147,7 +3142,7 @@ const CoursePlayer = ({
           isAnsweringRef.current = false;
           if (wasLecturePlayingRef.current) {
             const resumePhrase = RESUME_COURSE_PHRASES[selectedLanguageCode] || RESUME_COURSE_PHRASES.en;
-            setVoiceStatusText(`▶️ ${resumePhrase}`);
+            setVoiceStatusText(`${resumePhrase}`);
             setTimeout(() => {
               speakAriaAnswer(resumePhrase, () => {
                 resumeLectureFromExactPosition();
@@ -3158,7 +3153,7 @@ const CoursePlayer = ({
             isAwakeRef.current = true;
             inConversationModeRef.current = true;
             voiceManagerRef.current?.setState?.(TutorState.FOLLOW_UP_LISTENING);
-            setVoiceStatusText(`💬 ${aiTutorName} is listening for follow-up (or say "Resume")...`);
+            setVoiceStatusText(`${aiTutorName} is listening for follow-up (or say "Resume")...`);
             followUpTimerRef.current = setTimeout(() => {
               voiceManagerRef.current?.returnToSleep?.();
               resumeLectureFromExactPosition();
@@ -3174,7 +3169,7 @@ const CoursePlayer = ({
         isAnsweringRef.current = false;
         if (!isMountedRef.current) return;
         console.error('Chat tutor error:', err);
-        setChatMessages(prev => [...prev, { sender: 'aria', text: `⚠️ ${err.message || 'The AI tutor is temporarily unavailable. Please try again in a moment.'}` }])
+        setChatMessages(prev => [...prev, { sender: 'aria', text: `${err.message || 'The AI tutor is temporarily unavailable. Please try again in a moment.'}` }])
         setChatLoading(false)
         if (wasLecturePlayingRef.current) {
           setTimeout(() => {
@@ -3323,20 +3318,20 @@ const CoursePlayer = ({
             <span aria-hidden="true">←</span> Back
           </button>
           <div className="h-6 w-px bg-slate-200 hidden sm:block" />
-          <div className="h-8 w-8 shrink-0 rounded-lg bg-[#2563eb] text-white hidden sm:flex items-center justify-center">
+          <div className="h-8 w-8 shrink-0 rounded-lg bg-navy text-white hidden sm:flex items-center justify-center">
             <CourseBookIcon className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="text-sm font-bold text-slate-900 truncate">{cleanUnsupportedWords(course.title)}</h1>
             <div className="flex items-center gap-2 mt-0.5">
               <div className="h-1.5 w-28 sm:w-40 rounded-full bg-slate-200 overflow-hidden">
-                <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${overallProgressPercentage}%` }} />
+                <div className="h-full rounded-full bg-orange transition-all" style={{ width: `${overallProgressPercentage}%` }} />
               </div>
-              <span className="text-[11px] text-slate-500 font-medium tabular-nums">{overallProgressPercentage}% complete</span>
+              <span className="text-xs text-slate-500 font-medium">{overallProgressPercentage}% complete</span>
             </div>
           </div>
           {(videoGenLive?.pending ?? videoGenLive?.active) && playerMode !== 'preparing' && (
-            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-700">
+            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-700">
               <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
               Making videos {videoGenLive?.progress || 0}%
             </span>
@@ -3346,10 +3341,10 @@ const CoursePlayer = ({
             <select
               value={selectedLanguageCode}
               onChange={(e) => handleLanguageChange(e.target.value)}
-              className="h-8 bg-white border border-slate-200 rounded-lg px-2 text-xs font-semibold text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#ff8c21]/30 focus:border-[#ff8c21] cursor-pointer transition"
+              className="h-8 bg-white border border-slate-200 rounded-lg px-2 text-xs font-semibold text-slate-800 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-orange/30 focus:border-orange cursor-pointer transition"
             >
-              {LANGUAGES.map((lang) => (
-                <option key={lang.value} value={lang.value}>{lang.label}</option>
+              {LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang.value} value={lang.value}>{lang.name}</option>
               ))}
             </select>
           </label>
@@ -3362,10 +3357,10 @@ const CoursePlayer = ({
         }`}>
 
         {/* LEFT: lessons */}
-        <aside className="bg-white rounded-2xl border border-slate-200 flex flex-col min-h-[200px] max-h-[50vh] lg:max-h-none lg:h-full lg:min-h-0 overflow-hidden">
+        <aside className="order-2 lg:order-none bg-white rounded-2xl border border-slate-200 flex flex-col min-h-[200px] max-h-[50vh] lg:max-h-none lg:h-full lg:min-h-0 overflow-hidden">
           <div className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-100 flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Lessons</h2>
-            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+            <h2 className="text-xs font-bold text-slate-500">Lessons</h2>
+            <span className="text-xs font-semibold text-slate-400">
               {course.lessons.filter((l) => isLessonDone(l.id) || l.status === 'done').length}/{lessonsTotal} done
             </span>
           </div>
@@ -3373,7 +3368,7 @@ const CoursePlayer = ({
             {moduleGroups.map((group, gIdx) => (
               <div key={gIdx}>
                 {moduleGroups.length > 1 && (
-                  <p className="px-2 pt-1 pb-1.5 text-[10px] font-bold text-[#ff8c21] uppercase tracking-wider truncate" title={group.moduleTitle}>
+                  <p className="px-2 pt-1 pb-1.5 text-xs font-bold text-orange-700 truncate" title={group.moduleTitle}>
                     {cleanUnsupportedWords(group.moduleTitle)}
                   </p>
                 )}
@@ -3394,18 +3389,18 @@ const CoursePlayer = ({
                             : isUnlocked ? 'bg-transparent hover:bg-slate-50' : 'bg-transparent opacity-50'
                             }`}
                         >
-                          <span className={`h-7 w-7 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold ${isActive
-                            ? 'bg-[#2563eb] text-white'
+                          <span className={`h-7 w-7 shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${isActive
+                            ? 'bg-navy text-white'
                             : isCompleted ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'
                             }`}>
-                            {isCompleted && !isActive ? '✓' : isUnlocked ? index + 1 : '🔒'}
+                            {isCompleted && !isActive ? '✓' : isUnlocked ? index + 1 : <LockIcon />}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className={`block text-[12.5px] leading-snug line-clamp-2 ${isActive ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                            <span className={`block text-sm leading-snug line-clamp-2 ${isActive ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
                               {cleanUnsupportedWords(lesson.title)}
                             </span>
-                            <span className="block text-[10.5px] text-slate-400 mt-0.5">
-                              {isActive && playerMode === 'video' ? 'Now playing' : getRealLessonDurationStr(lesson, null, index)}
+                            <span className="block text-xs text-slate-400 mt-0.5">
+                              {isActive && playerMode === 'video' ? 'Now playing' : ''}
                             </span>
                           </span>
                         </button>
@@ -3422,10 +3417,10 @@ const CoursePlayer = ({
         <section className="min-h-0 lg:h-full overflow-y-auto no-scrollbar flex flex-col gap-3">
           <div className="shrink-0 flex items-end justify-between gap-3 flex-wrap">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-500">
+              <p className="text-xs font-semibold text-slate-500">
                 Lesson {activeLessonIndex + 1} of {lessonsTotal}
                 {(activeLesson?.chapterTitle || activeLesson?.moduleTitle) && (
-                  <span className="text-[#ff8c21]"> · {cleanUnsupportedWords(activeLesson.chapterTitle || activeLesson.moduleTitle)}</span>
+                  <span className="text-orange-700"> · {cleanUnsupportedWords(activeLesson.chapterTitle || activeLesson.moduleTitle)}</span>
                 )}
               </p>
               <h2 className="text-lg sm:text-xl font-bold text-slate-900 leading-tight truncate">
@@ -3438,7 +3433,7 @@ const CoursePlayer = ({
                 disabled={!nextLessonUnlocked}
                 onClick={() => openLesson(nextLessonInList.id)}
                 className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
-                title={nextLessonUnlocked ? `Next: ${nextLessonInList.title}` : 'Finish this lesson to unlock the next one'}
+                title={nextLessonUnlocked ? `Next: ${nextLessonInList.title}` : 'Finish this lesson and its quiz to unlock the next one'}
               >
                 Next lesson <span aria-hidden="true">→</span>
               </button>
@@ -3453,10 +3448,9 @@ const CoursePlayer = ({
           >
             {loadingQuiz && (
               <div className="absolute inset-0 z-40 bg-slate-950/95 flex flex-col items-center justify-center text-center p-6">
-                <span className="text-4xl mb-3" aria-hidden="true">🎉</span>
                 <h3 className="text-lg sm:text-xl font-bold text-white mb-1">Chapter complete</h3>
                 <p className="text-sm text-slate-300 max-w-md mb-5">{aiTutorName} is preparing your chapter assessment. It starts in a few seconds.</p>
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#ff8c21]/25 border-t-[#ff8c21]" />
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-orange/25 border-t-orange" />
               </div>
             )}
 
@@ -3466,7 +3460,7 @@ const CoursePlayer = ({
                 <span className="text-sm font-medium">Loading lesson…</span>
               </div>
             ) : playerMode === 'preparing' ? (
-              <div className="absolute inset-0 bg-gradient-to-br from-[#2a1d3a] to-[#3B2547] flex flex-col items-center justify-center text-center px-6">
+              <div className="absolute inset-0 bg-navy flex flex-col items-center justify-center text-center px-6">
                 <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#F59E0B]/25 border-t-[#F59E0B] mb-5" />
                 <p className="text-white text-lg sm:text-xl font-bold mb-1.5">Preparing your animated lesson</p>
                 <p className="text-slate-300 text-sm max-w-md">
@@ -3477,8 +3471,7 @@ const CoursePlayer = ({
                 </p>
               </div>
             ) : playerMode === 'unavailable' ? (
-              <div className="absolute inset-0 bg-gradient-to-br from-slate-900 to-slate-800 flex flex-col items-center justify-center text-center px-6">
-                <span className="text-4xl mb-3" aria-hidden="true">🎬</span>
+              <div className="absolute inset-0 bg-navy flex flex-col items-center justify-center text-center px-6">
                 <p className="text-white text-lg font-bold mb-1.5">This lesson's video isn't ready yet</p>
                 <p className="text-slate-300 text-sm max-w-md">
                   {lessonFailedInRun
@@ -3489,7 +3482,7 @@ const CoursePlayer = ({
                 <button
                   type="button"
                   onClick={focusAriaChat}
-                  className="mt-5 h-9 px-4 rounded-xl bg-[#ff8c21] hover:bg-[#e87a15] text-white text-xs font-bold border-0 cursor-pointer transition"
+                  className="mt-5 h-9 px-4 rounded-xl bg-orange hover:bg-orange-hot text-navy text-xs font-bold border-0 cursor-pointer transition"
                 >
                   Ask {aiTutorName}
                 </button>
@@ -3550,20 +3543,22 @@ const CoursePlayer = ({
                       askedVideoChecksRef.current.add(partQuestionKey(last));
                       if (enterVideoCheckWait(last)) return;
                     }
-                    if (activeLesson?.id && !isLessonDone(activeLesson.id)) {
-                      markLessonCompleted(activeLesson.id);
-                    }
-                    if (!lessonVideoReady) return;
                     const currentIdx = course.lessons.findIndex(l => l.id === activeLesson?.id);
                     const nextLesson = course.lessons[currentIdx + 1];
                     const currentModule = activeLesson?.moduleTitle || activeLesson?.chapterTitle || '';
                     const nextModule = nextLesson?.moduleTitle || nextLesson?.chapterTitle || '';
-                    if (!nextLesson || currentModule !== nextModule) {
-                      setVoiceStatusText('🎉 Chapter complete! Preparing your assessment, please wait...');
+                    const endsChapter = !nextLesson || currentModule !== nextModule;
+                    // The last lesson of a chapter is finished by passing its quiz.
+                    if (!endsChapter && activeLesson?.id && !isLessonDone(activeLesson.id)) {
+                      markLessonCompleted(activeLesson.id);
+                    }
+                    if (!lessonVideoReady) return;
+                    if (endsChapter) {
+                      setVoiceStatusText('Chapter complete! Preparing your assessment, please wait...');
                       setLoadingQuiz(true);
                       setTimeout(() => handleTakeChapterAssessmentRef.current?.(), 600);
                     } else {
-                      setVoiceStatusText(`✅ Lesson completed! Advancing to: ${nextLesson.title}...`);
+                      setVoiceStatusText(`Lesson completed! Advancing to: ${nextLesson.title}...`);
                       autoPlayNextVideoRef.current = true;
                       setTimeout(() => setActiveLessonId(nextLesson.id), 800);
                     }
@@ -3592,7 +3587,7 @@ const CoursePlayer = ({
             <div className="shrink-0 w-full mx-auto space-y-3" style={{ maxWidth: 'calc((100vh - 230px) * 16 / 9)', minWidth: 'min(100%, 320px)' }}>
               <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-500">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="px-1.5 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-bold uppercase text-[10px] tracking-wide">{activeLanguageVideo?.language}</span>
+                  <span className="px-1.5 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-bold text-xs">{activeLanguageVideo?.language}</span>
                   AI lesson video
                 </span>
                 <div className="flex items-center gap-3">
@@ -3605,7 +3600,7 @@ const CoursePlayer = ({
                         setVideoPlaybackRate(rate);
                         if (videoPlayerRef.current) videoPlayerRef.current.playbackRate = rate;
                       }}
-                      className="h-7 bg-white border border-slate-200 rounded-lg px-1.5 text-xs font-semibold text-slate-800 cursor-pointer focus:outline-none focus:border-[#ff8c21]"
+                      className="h-7 bg-white border border-slate-200 rounded-lg px-1.5 text-xs font-semibold text-slate-800 cursor-pointer focus:outline-none focus:border-orange"
                     >
                       <option value={0.75}>0.75×</option>
                       <option value={1}>1×</option>
@@ -3617,7 +3612,7 @@ const CoursePlayer = ({
                     <a
                       href={api.getAuthenticatedMediaUrl(activeLanguageVideo.srtUrl)}
                       download={`${activeLanguageVideo.language}.srt`}
-                      className="font-semibold text-slate-600 hover:text-[#ff8c21] transition"
+                      className="font-semibold text-slate-600 hover:text-orange-700 transition"
                     >
                       Subtitles (.srt)
                     </a>
@@ -3627,7 +3622,7 @@ const CoursePlayer = ({
 
               {videoScenes.length > 1 && (
                 <div className="bg-white rounded-2xl border border-slate-200 p-3">
-                  <h3 className="px-1 pb-2 text-xs font-bold uppercase tracking-wider text-slate-500">In this lesson</h3>
+                  <h3 className="px-1 pb-2 text-xs font-bold text-slate-500">In this lesson</h3>
                   <ol className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                     {videoScenes.map((sc, i) => {
                       const start = Number(sc.start) || 0;
@@ -3645,17 +3640,17 @@ const CoursePlayer = ({
                               v.play?.().catch(() => {});
                             }}
                             title={sc.title || `Part ${i + 1}`}
-                            className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition border-0 cursor-pointer ${current ? 'bg-orange-50 ring-1 ring-[#ff8c21]/50' : 'bg-transparent hover:bg-slate-50'}`}
+                            className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition border-0 cursor-pointer ${current ? 'bg-orange-50 ring-1 ring-orange/50' : 'bg-transparent hover:bg-slate-50'}`}
                           >
-                            <span className={`h-6 w-6 shrink-0 rounded-full flex items-center justify-center text-[11px] font-bold ${current
-                              ? 'bg-[#ff8c21] text-white'
+                            <span className={`h-6 w-6 shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${current
+                              ? 'bg-orange text-navy'
                               : watched ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                               {watched ? '✓' : i + 1}
                             </span>
-                            <span className={`min-w-0 flex-1 truncate text-[12.5px] ${current ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                            <span className={`min-w-0 flex-1 truncate text-sm ${current ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
                               {sc.title || `Part ${i + 1}`}
                             </span>
-                            <span className="shrink-0 text-[11px] text-slate-400 tabular-nums">{fmtClock(start)}</span>
+                            <span className="shrink-0 text-xs text-slate-400">{fmtClock(start)}</span>
                           </button>
                         </li>
                       );
@@ -3673,10 +3668,10 @@ const CoursePlayer = ({
             <button
               type="button"
               onClick={() => setChatCollapsed(false)}
-              className="flex flex-col items-center gap-2 px-1 py-1 text-slate-600 hover:text-[#ff8c21] transition cursor-pointer border-0 bg-transparent"
+              className="flex flex-col items-center gap-2 px-1 py-1 text-slate-600 hover:text-orange-700 transition cursor-pointer border-0 bg-transparent"
               title={`Open Ask ${aiTutorName}`}
             >
-              <span className={`h-10 w-10 rounded-full overflow-hidden bg-slate-800 ring-2 ${ariaTalking ? 'ring-[#ff8c21]' : ariaListening ? 'ring-emerald-500' : 'ring-slate-200'}`}>
+              <span className={`h-10 w-10 rounded-full overflow-hidden bg-slate-800 ring-2 ${ariaTalking ? 'ring-orange' : ariaListening ? 'ring-emerald-500' : 'ring-slate-200'}`}>
                 <LipSyncAvatar
                   character={(aiVoiceConfig?.gender || '').toLowerCase() === 'male' ? 'male' : 'female'}
                   isSpeaking={ariaTalking}
@@ -3685,18 +3680,18 @@ const CoursePlayer = ({
                   className="w-full h-full object-cover"
                 />
               </span>
-              <span className="text-[10px] font-bold tracking-wide [writing-mode:vertical-rl] rotate-180">Ask {aiTutorName}</span>
+              <span className="text-xs font-bold [writing-mode:vertical-rl] rotate-180">Ask {aiTutorName}</span>
             </button>
           </aside>
         ) : (
-          <aside className="bg-white rounded-2xl border border-slate-200 flex flex-col min-h-[340px] lg:h-full lg:min-h-0 overflow-hidden">
+          <aside className="order-3 lg:order-none bg-white rounded-2xl border border-slate-200 flex flex-col min-h-[340px] lg:h-full lg:min-h-0 overflow-hidden">
             {/* Tutor header: avatar (tap to talk), name, state, mic toggle */}
             <div className="shrink-0 px-3.5 py-3 border-b border-slate-100 flex items-center gap-3">
               <button
                 type="button"
                 onClick={handleAvatarCall}
                 title={`Talk to ${aiTutorName} (or say "${aiWakeWord}")`}
-                className={`relative h-11 w-11 shrink-0 rounded-full overflow-hidden bg-slate-800 cursor-pointer border-0 p-0 ring-2 transition ${ariaTalking ? 'ring-[#ff8c21]' : ariaListening ? 'ring-emerald-500' : 'ring-slate-200 hover:ring-[#ff8c21]/60'}`}
+                className={`relative h-11 w-11 shrink-0 rounded-full overflow-hidden bg-slate-800 cursor-pointer border-0 p-0 ring-2 transition ${ariaTalking ? 'ring-orange' : ariaListening ? 'ring-emerald-500' : 'ring-slate-200 hover:ring-orange/60'}`}
               >
                 <LipSyncAvatar
                   character={(aiVoiceConfig?.gender || '').toLowerCase() === 'male' ? 'male' : 'female'}
@@ -3708,7 +3703,7 @@ const CoursePlayer = ({
               </button>
               <div className="min-w-0 flex-1">
                 <h3 className="text-sm font-bold text-slate-900 leading-tight">Ask {aiTutorName}</h3>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="text-xs text-slate-500 truncate">
                   {ariaTalking ? 'Speaking…' : ariaListening ? 'Listening…' : chatLoading ? 'Thinking…' : <>Tap the avatar or say “{aiWakeWord}”</>}
                 </p>
               </div>
@@ -3716,7 +3711,7 @@ const CoursePlayer = ({
                 type="button"
                 onClick={() => setHandsFreeVoice(v => !v)}
                 className={`h-8 w-8 shrink-0 rounded-lg flex items-center justify-center border transition cursor-pointer ${handsFreeVoice
-                  ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                  ? 'bg-emerald-50 text-ok border-emerald-200'
                   : 'bg-slate-50 text-slate-400 border-slate-200'
                   }`}
                 title={handsFreeVoice ? 'Voice on: tap to turn the microphone off' : 'Voice off: tap to turn the microphone on'}
@@ -3744,15 +3739,14 @@ const CoursePlayer = ({
             <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-3.5 py-3 space-y-2.5">
               {chatMessages.length === 0 && !chatLoading && (
                 <div className="h-full flex flex-col items-center justify-center text-center px-4 text-slate-400">
-                  <span className="text-2xl mb-2" aria-hidden="true">💬</span>
                   <p className="text-xs">Questions about this lesson? Ask {aiTutorName} here.</p>
                 </div>
               )}
               {chatMessages.map((msg, idx) => (
                 <div key={idx} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed max-w-[88%] whitespace-pre-line ${msg.sender === 'user'
-                      ? 'bg-[#2563eb] text-white rounded-br-md'
+                    className={`rounded-2xl px-3.5 py-2 text-sm leading-relaxed max-w-[88%] whitespace-pre-line ${msg.sender === 'user'
+                      ? 'bg-navy text-white rounded-br-md'
                       : 'bg-slate-100 text-slate-800 rounded-bl-md'
                       }`}
                   >
@@ -3780,12 +3774,12 @@ const CoursePlayer = ({
                 placeholder={`Ask ${aiTutorName} anything…`}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                className="flex-1 h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-[13px] text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#ff8c21] focus:ring-2 focus:ring-[#ff8c21]/20 focus:outline-none transition"
+                className="flex-1 h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-orange focus:ring-2 focus:ring-orange/20 focus:outline-none transition"
               />
               <button
                 type="submit"
                 disabled={!chatInput.trim() || chatLoading}
-                className="h-10 w-10 shrink-0 grid place-items-center rounded-xl bg-[#ff8c21] hover:bg-[#e87a15] text-white border-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition"
+                className="h-10 w-10 shrink-0 grid place-items-center rounded-xl bg-orange hover:bg-orange-hot text-navy border-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition"
                 title="Send"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

@@ -37,7 +37,10 @@ before(async () => {
   await store.saveOutput(db, { ...output('te', 'L2'), courseId: id, videoUrl: `/api/v1/videos/${vid('te', 'L2')}/stream`, approvalStatus: 'PENDING' });
   const app = express();
   app.use(express.json());
-  app.use((req, _res, next) => { req.prisma = db; next(); });
+  // The two test logins have no account rows: only the account check is faked.
+  const accounts = { admin: { findUnique: async () => ({ id: 'admin-1' }) }, user: { findUnique: async () => ({ status: 'ACTIVE' }), findFirst: async () => null } };
+  const dbWithAccounts = new Proxy(db, { get: (target, prop) => accounts[prop] || target[prop] });
+  app.use((req, _res, next) => { req.prisma = dbWithAccounts; next(); });
   app.use('/api/v1', videosRoutes);
   server = app.listen(0);
   base = `http://127.0.0.1:${server.address().port}/api/v1`;

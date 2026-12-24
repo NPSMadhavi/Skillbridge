@@ -1259,13 +1259,13 @@ async function extractAudioFile(buffer, originalname, mimetype) {
     const cleanName = originalname.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
     const systemPrompt = `You are a Master Instructional Designer and Audio Content Architect.
 Analyze the transcribed audio recording from "${cleanName}".
-Extract all key procedures, safety protocols, operational facts, and training instructions.
+Work out what the recording teaches and extract its key ideas, facts, steps and examples.
 Divide the material into sequential, comprehensive learning chunks.
 For each chunk, provide:
 - page_number: sequential integer (1, 2, 3...)
 - title: concise, specific topic title representing this audio segment
 - text: comprehensive, detailed transcript and clear teaching explanation for this section
-- bulletPoints: array of 3-5 crucial procedural takeaways or verified rules
+- bulletPoints: array of the 3-5 most important points made in this part
 - duration: estimated duration string (e.g. "06:30")
 
 Return ONLY valid JSON matching:

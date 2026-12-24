@@ -4,7 +4,8 @@ import { tenantService } from '../services/tenantService.js';
 
 async function main() {
   const superAdminEmail = process.env.SUPER_ADMIN_EMAIL || 'superadmin@skillbridge.com';
-  const superAdminPassword = process.env.SUPER_ADMIN_PASSWORD || 'SuperAdmin123!';
+  const superAdminPassword = process.env.SUPER_ADMIN_PASSWORD;
+  if (!superAdminPassword) throw new Error('Set SUPER_ADMIN_PASSWORD in .env first.');
   const superAdminName = 'Global Super Admin';
 
   console.log('--- Seeding Super Admin ---');

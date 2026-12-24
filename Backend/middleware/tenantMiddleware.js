@@ -122,7 +122,7 @@ export const resolveTenant = async (req, res, next) => {
       next();
     });
   } catch (error) {
-    console.error(`[TenantMiddleware] Resolution failed for path ${req.originalUrl}:`, error.message);
+    console.error(`[TenantMiddleware] Resolution failed for path ${req.path}:`, error.message);
     return res.status(500).json({
       error: 'An internal error occurred during tenant resolution.'
     });

@@ -15,16 +15,13 @@ export const assignUsersToCourse = async (req, res) => {
     }
 
     // Replace assignments for this course
-    await prisma.userCourseAssignment.deleteMany({ where: { courseId: id } });
-    if (userIds.length > 0) {
-      await prisma.userCourseAssignment.createMany({
-        data: userIds.map(userId => ({
-          userId,
-          courseId: id,
-        })),
+    await prisma.$transaction([
+      prisma.userCourseAssignment.deleteMany({ where: { courseId: id } }),
+      prisma.userCourseAssignment.createMany({
+        data: userIds.map((userId) => ({ userId, courseId: id })),
         skipDuplicates: true,
-      });
-    }
+      }),
+    ]);
 
     const assignments = await prisma.userCourseAssignment.findMany({
       where: { courseId: id },

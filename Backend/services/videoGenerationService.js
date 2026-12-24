@@ -624,6 +624,10 @@ export async function generateAndSyncLessonVideos({
         if (avatarInfo?.requested && !avatarInfo.used) {
           console.warn(`[VideoGen] ${lessonLabel}: rendered without the avatar (${avatarInfo.note || 'not available'}).`);
         }
+        const photos = latest.result?.photos;
+        if (photos?.made < photos?.wanted) {
+          console.warn(`[VideoGen] ${lessonLabel}: only ${photos.made} of ${photos.wanted} realistic pictures were made; key phrases are shown for the rest.`);
+        }
         const newOutputs = [];
         for (const [lang, entry] of Object.entries(resultLangs)) {
           const dir = getLessonVideoDir(courseId, lang, lesson.id);

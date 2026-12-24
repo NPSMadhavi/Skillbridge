@@ -1,5 +1,6 @@
 import prisma from '../../config/prisma.js';
 import masterPrisma from '../../config/masterPrisma.js';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { tenantService } from '../../services/tenantService.js';
@@ -49,25 +50,7 @@ export const login = async (req, res) => {
         .catch(() => null);
     }
 
-    let admin = await targetClient.admin.findUnique({ where: { email: cleanEmail } });
-
-    // Self-heal: If this is the default admin email and no admin accounts exist yet, auto-seed it on demand
-    if (!admin && cleanEmail === (process.env.ADMIN_EMAIL || 'admin@skillbridge.com').toLowerCase().trim()) {
-      const adminCount = await targetClient.admin.count().catch(() => 0);
-      if (adminCount === 0) {
-        const defaultAdminPassword = process.env.ADMIN_PASSWORD || 'ChangeThisAdminPassword123!';
-        const passwordHash = await bcrypt.hash(defaultAdminPassword, 12);
-        admin = await targetClient.admin.create({
-          data: {
-            email: cleanEmail,
-            passwordHash,
-            mustChangePassword: false,
-            fullName: 'Platform Administrator'
-          }
-        }).catch(() => null);
-        console.log(`[AdminLogin] Auto-seeded initial default admin on demand: ${cleanEmail}`);
-      }
-    }
+    const admin = await targetClient.admin.findUnique({ where: { email: cleanEmail } });
 
     console.log(`[AdminLogin] Attempt: email="${cleanEmail}", companyCode="${companyCode || ''}", resolvedTenant="${targetTenantCode}", adminFound=${!!admin}`);
 
@@ -222,7 +205,7 @@ export const forgotPassword = async (req, res) => {
     }
 
     // Generate 6-digit verification code
-    const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const resetCode = String(crypto.randomInt(100000, 1000000));
     const expiresAt = Date.now() + 15 * 60 * 1000; // 15 minutes validity
     const storeKey = `${cleanEmail}::${targetTenantCode}`;
 
@@ -242,13 +225,16 @@ export const forgotPassword = async (req, res) => {
       resetCode,
       expiresMinutes: 15
     });
+    if (!emailResult.success) {
+      passwordResetStore.delete(storeKey);
+      return res.status(503).json({ error: 'The code could not be emailed. Please try again later or contact your Super Admin.' });
+    }
 
     res.json({
       success: true,
       message: 'Verification code sent to your email address.',
       companyCode: targetTenantCode,
-      email: cleanEmail,
-      previewUrl: emailResult.previewUrl || null
+      email: cleanEmail
     });
   } catch (error) {
     console.error('Forgot password error:', error);
@@ -374,51 +360,35 @@ export const setInitialPassword = async (req, res) => {
   const cleanEmail = email.trim().toLowerCase();
 
   try {
-    let targetTenantCode = companyCode ? companyCode.trim().toLowerCase() : null;
-
     let decoded;
     try {
       decoded = jwt.verify(tempToken, JWT_SECRET);
-      if (!decoded || (decoded.role !== 'ADMIN_PENDING_PASSWORD' && decoded.role !== 'ADMIN')) {
-        return res.status(403).json({ error: 'Forbidden: Invalid token role for password setup.' });
-      }
-      if (decoded.email && decoded.email.toLowerCase() !== cleanEmail) {
-        return res.status(401).json({ error: 'Verification token does not match this admin email.' });
-      }
-      if (decoded.tenantCode && !targetTenantCode) {
-        targetTenantCode = decoded.tenantCode;
-      }
     } catch (tokenErr) {
       return res.status(401).json({ error: 'Your setup session has expired. Please sign in again.' });
     }
-
-    let targetClient = null;
-    let company = null;
-
-    if (!targetTenantCode || targetTenantCode === 'default') {
-      company = await tenantService.findCompanyByAdminEmail(cleanEmail);
-      if (company) {
-        targetTenantCode = company.code;
-        targetClient = await tenantService.getTenantClient(targetTenantCode);
-      }
+    if (decoded.role !== 'ADMIN_PENDING_PASSWORD' || !decoded.tenantCode) {
+      return res.status(403).json({ error: 'Forbidden: Invalid token role for password setup.' });
+    }
+    if (String(decoded.email || '').toLowerCase() !== cleanEmail) {
+      return res.status(401).json({ error: 'Verification token does not match this admin email.' });
     }
 
-    if (!targetClient) {
-      targetTenantCode = targetTenantCode || req.tenantCode || 'default';
-      targetClient = await tenantService.getTenantClient(targetTenantCode);
+    // The company comes from the signed token only: the same email can be an admin of another one.
+    const targetTenantCode = decoded.tenantCode;
+    if (companyCode && String(companyCode).trim().toLowerCase() !== targetTenantCode.toLowerCase()) {
+      return res.status(403).json({ error: 'Verification token does not belong to this company.' });
     }
 
-    if (!company && targetTenantCode) {
-      company = await masterPrisma.company
-        .findUnique({ where: { code: targetTenantCode } })
-        .catch(() => null);
-    }
+    const targetClient = await tenantService.getTenantClient(targetTenantCode);
+    const company = await masterPrisma.company
+      .findUnique({ where: { code: targetTenantCode } })
+      .catch(() => null);
 
     const admin = await targetClient.admin.findUnique({ where: { email: cleanEmail } });
-    if (!admin) {
+    if (!admin || admin.id !== decoded.id) {
       return res.status(404).json({ error: 'Admin account not found.' });
     }
-    if (!admin.mustChangePassword && decoded.role !== 'ADMIN') {
+    if (!admin.mustChangePassword) {
       return res.status(400).json({ error: 'Password setup has already been completed.' });
     }
 

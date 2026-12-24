@@ -5,15 +5,7 @@ import { toast } from 'react-toastify'
 import { api } from '../../services/api'
 import CountrySelect from '../../components/CountrySelect'
 import { applyCountryDialCode, getCountryDialCode, getCountry } from '../../data/countries'
-
-const LANGUAGES = [
-  { value: 'en', label: 'English' },
-  { value: 'zh', label: 'Chinese (中文)' },
-  { value: 'ms', label: 'Malay (Bahasa Melayu)' },
-  { value: 'ta', label: 'Tamil (தமிழ்)' },
-  { value: 'bn', label: 'Bangla (বাংলা)' },
-  { value: 'te', label: 'Telugu (తెలుగు)' },
-]
+import { LANGUAGE_OPTIONS } from '../../utils/language'
 
 const UsersList = () => {
   const [users, setUsers] = useState([])
@@ -241,7 +233,7 @@ const UsersList = () => {
     }))
     setCapturing(false)
     closeCamera()
-    toast.success('Face ID biometric data re-captured successfully!')
+    toast.success('Face ID updated.')
   }
 
   useEffect(() => {
@@ -399,7 +391,7 @@ const UsersList = () => {
         </div>
         <Link
           to="/admin/register"
-          className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#143a6b]"
+          className="inline-flex cursor-pointer items-center justify-center rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-navy-mid"
         >
           Register user
         </Link>
@@ -412,7 +404,7 @@ const UsersList = () => {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search by name, FIN, email, country…"
-          className="w-full rounded-xl border border-line bg-panel py-2.5 pr-3 pl-10 text-sm text-fg outline-none transition placeholder:text-muted/70 focus:border-sky/50 focus:shadow-[0_0_0_3px_rgba(2,132,199,0.12)]"
+          className="w-full rounded-xl border border-line bg-panel py-2.5 pr-3 pl-10 text-sm text-fg outline-none transition placeholder:text-muted/70 focus:border-sky/50 focus:shadow-[0_0_0_3px_rgba(26,98,255,0.12)]"
         />
         <svg
           className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted"
@@ -425,7 +417,7 @@ const UsersList = () => {
         </svg>
       </label>
 
-      <section className="overflow-hidden rounded-2xl border border-line bg-panel shadow-[0_10px_30px_rgba(15,27,45,0.04)]">
+      <section className="overflow-hidden rounded-2xl border border-line bg-panel">
         {error ? (
           <div className="px-4 py-14 text-center">
             <p className="font-medium text-danger">{error}</p>
@@ -440,11 +432,11 @@ const UsersList = () => {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[1020px] text-left text-sm">
                 <thead className="bg-ink/70">
-                  <tr className="border-b border-line text-xs tracking-[0.08em] text-muted uppercase">
+                  <tr className="border-b border-line text-xs text-muted">
                     <th className="px-4 py-3 font-semibold sm:px-5 min-w-[220px]">User</th>
                     <th className="px-4 py-3 font-semibold min-w-[120px]">FIN</th>
                     <th className="px-4 py-3 font-semibold min-w-[100px]">Language</th>
-                    <th className="px-4 py-3 font-semibold sm:px-5 min-w-[160px] whitespace-nowrap">Assigned Courses</th>
+                    <th className="px-4 py-3 font-semibold sm:px-5 min-w-[160px] whitespace-nowrap">Assigned courses</th>
                     <th className="px-4 py-3 font-semibold min-w-[100px]">Status</th>
                     <th className="px-4 py-3 font-semibold text-right sm:px-5 min-w-[150px] whitespace-nowrap">Actions</th>
                   </tr>
@@ -453,11 +445,11 @@ const UsersList = () => {
                   {paginatedUsers.map((user) => {
                   const assignedCount = user.assignedCourseIds?.length || user.assignedCourses?.length || 0;
                   return (
-                    <tr key={user.id} className="border-b border-line/70 last:border-0 hover:bg-ink/40">
+                    <tr key={user.id} className="border-b border-line/70 last:border-0">
                       <td className="px-4 py-4 sm:px-5 min-w-[220px]">
                         <div className="flex items-center gap-3">
-                          {user.faceIdData && user.faceIdData.startsWith('data:image/') ? (
-                            <img src={user.faceIdData} alt="" className="h-11 w-11 rounded-xl object-cover shrink-0" />
+                          {user.faceIdData ? (
+                            <img loading="lazy" src={user.faceIdData} alt="" className="h-11 w-11 rounded-xl object-cover shrink-0" />
                           ) : (
                             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-ink font-semibold text-muted">
                               {user.fullName.slice(0, 1)}
@@ -467,8 +459,7 @@ const UsersList = () => {
                             <p className="font-semibold text-fg truncate">{user.fullName}</p>
                             <p className="text-xs text-muted truncate">{user.email}</p>
                             {user.phone && (
-                              <p className="text-[11px] font-mono text-sky/90 truncate flex items-center gap-1 mt-0.5">
-                                <span>📞</span>
+                              <p className="text-xs font-mono text-sky/90 truncate flex items-center gap-1 mt-0.5">
                                 <span>{user.phone}</span>
                               </p>
                             )}
@@ -476,9 +467,9 @@ const UsersList = () => {
                         </div>
                       </td>
                       <td className="px-4 py-4 font-medium text-fg whitespace-nowrap">{user.finNumber}</td>
-                      <td className="px-4 py-4 text-muted uppercase whitespace-nowrap">{user.preferLanguage}</td>
+                      <td className="px-4 py-4 text-muted whitespace-nowrap">{user.preferLanguage}</td>
                       
-                      {/* Assigned Courses Column */}
+                      {/* Assigned courses Column */}
                       <td className="px-4 py-4 sm:px-5 whitespace-nowrap">
                         <button
                           type="button"
@@ -486,11 +477,10 @@ const UsersList = () => {
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
                             assignedCount > 0
                               ? 'border-sky/30 bg-sky/10 text-sky hover:bg-sky/20'
-                              : 'border-dashed border-orange/40 bg-orange/5 text-orange hover:bg-orange/10'
+                              : 'border-dashed border-orange/40 bg-orange/5 text-orange-700 hover:bg-orange/10'
                           }`}
                           title="Click to assign or manage courses for this learner"
                         >
-                          <span>📚</span>
                           <span>{assignedCount > 0 ? `${assignedCount} Assigned` : '+ Assign'}</span>
                         </button>
                       </td>
@@ -499,9 +489,9 @@ const UsersList = () => {
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(user.id)}
-                          className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-[0.68rem] font-bold uppercase transition hover:brightness-105 cursor-pointer ${
+                          className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-[0.68rem] font-bold transition hover:brightness-105 cursor-pointer ${
                             user.status === 'ACTIVE'
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                              ? 'bg-emerald-500/10 text-ok border border-emerald-500/20'
                               : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                           }`}
                           title="Click to toggle status"
@@ -514,8 +504,9 @@ const UsersList = () => {
                           <button
                             type="button"
                             onClick={() => handleOpenAssign(user)}
-                            className="inline-flex cursor-pointer items-center justify-center h-8 w-8 rounded-lg border border-line bg-ink text-orange hover:bg-orange/10 hover:border-orange/40 transition"
-                            title="Assign Courses"
+                            className="inline-flex cursor-pointer items-center justify-center h-11 w-11 sm:h-8 sm:w-8 rounded-lg border border-line bg-ink text-orange-700 hover:bg-orange/10 hover:border-orange/40 transition"
+                            title="Assign courses"
+                            aria-label="Assign courses"
                           >
                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                               <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
@@ -524,8 +515,9 @@ const UsersList = () => {
                           <button
                             type="button"
                             onClick={() => setSelectedUser(user)}
-                            className="inline-flex cursor-pointer items-center justify-center h-8 w-8 rounded-lg border border-line bg-ink text-muted hover:border-sky/40 hover:text-sky transition"
+                            className="inline-flex cursor-pointer items-center justify-center h-11 w-11 sm:h-8 sm:w-8 rounded-lg border border-line bg-ink text-muted hover:border-sky/40 hover:text-sky transition"
                             title="View details"
+                            aria-label="View details"
                           >
                             <svg className="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -535,8 +527,9 @@ const UsersList = () => {
                           <button
                             type="button"
                             onClick={() => startEdit(user)}
-                            className="inline-flex cursor-pointer items-center justify-center h-8 w-8 rounded-lg border border-line bg-ink text-muted hover:border-sky/40 hover:text-sky transition"
+                            className="inline-flex cursor-pointer items-center justify-center h-11 w-11 sm:h-8 sm:w-8 rounded-lg border border-line bg-ink text-muted hover:border-sky/40 hover:text-sky transition"
                             title="Edit user"
+                            aria-label="Edit user"
                           >
                             <svg className="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                               <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -552,8 +545,9 @@ const UsersList = () => {
                               setShowAdminPassword(false);
                               setDeletePasswordError('');
                             }}
-                            className="inline-flex cursor-pointer items-center justify-center h-8 w-8 rounded-lg border border-line bg-ink text-muted hover:border-danger/40 hover:text-danger hover:bg-danger/10 transition"
+                            className="inline-flex cursor-pointer items-center justify-center h-11 w-11 sm:h-8 sm:w-8 rounded-lg border border-line bg-ink text-muted hover:border-danger/40 hover:text-danger hover:bg-danger/10 transition"
                             title="Delete user"
+                            aria-label="Delete user"
                           >
                             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                               <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -597,7 +591,7 @@ const UsersList = () => {
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line bg-ink text-xs font-semibold text-fg hover:border-sky/40 hover:text-sky transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  ← Prev
+                  Prev
                 </button>
 
                 <div className="flex items-center gap-1">
@@ -615,7 +609,7 @@ const UsersList = () => {
                             onClick={() => setCurrentPage(p)}
                             className={`h-7 min-w-7 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                               currentPage === p
-                                ? 'bg-sky text-white shadow-xs font-bold'
+                                ? 'bg-navy text-white shadow-xs font-bold'
                                 : 'border border-line bg-ink text-muted hover:text-fg hover:border-sky/30'
                             }`}
                           >
@@ -632,7 +626,7 @@ const UsersList = () => {
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line bg-ink text-xs font-semibold text-fg hover:border-sky/40 hover:text-sky transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  Next →
+                  Next
                 </button>
               </div>
             </div>
@@ -643,15 +637,15 @@ const UsersList = () => {
 
       {selectedUser && createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="details-modal-title"
         >
-          <div className="relative w-full max-w-lg rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto animate-rise-in">
+          <div className="relative w-full max-w-lg rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <h2 id="details-modal-title" className="font-display text-xl font-semibold text-fg">
-                User Details
+                User details
               </h2>
               <button
                 type="button"
@@ -665,8 +659,8 @@ const UsersList = () => {
             
             <div className="mt-5 space-y-4">
               <div className="flex items-center gap-4 border-b border-line/40 pb-4">
-                {selectedUser.faceIdData && selectedUser.faceIdData.startsWith('data:image/') ? (
-                  <img src={selectedUser.faceIdData} alt="" className="h-16 w-16 rounded-2xl object-cover" />
+                {selectedUser.faceIdData ? (
+                  <img loading="lazy" src={selectedUser.faceIdData} alt="" className="h-16 w-16 rounded-2xl object-cover" />
                 ) : (
                   <span className="grid h-16 w-16 place-items-center rounded-2xl bg-ink font-display text-2xl font-semibold text-muted">
                     {selectedUser.fullName.slice(0, 1)}
@@ -680,25 +674,25 @@ const UsersList = () => {
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 text-sm">
                 <div>
-                  <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">FIN Number</p>
+                  <p className="text-xs font-semibold text-muted">FIN Number</p>
                   <p className="mt-0.5 font-semibold text-fg font-mono">{selectedUser.finNumber}</p>
                 </div>
                 <div>
-                  <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">Mobile Number</p>
+                  <p className="text-xs font-semibold text-muted">Mobile number</p>
                   <p className="mt-0.5 font-semibold text-fg font-mono">{selectedUser.phone || '—'}</p>
                 </div>
                 <div>
-                  <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">Preferred Language</p>
-                  <p className="mt-0.5 font-semibold text-fg uppercase">{selectedUser.preferLanguage}</p>
+                  <p className="text-xs font-semibold text-muted">Preferred language</p>
+                  <p className="mt-0.5 font-semibold text-fg">{selectedUser.preferLanguage}</p>
                 </div>
                 <div>
-                  <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">Country</p>
+                  <p className="text-xs font-semibold text-muted">Country</p>
                   <p className="mt-0.5 font-semibold text-fg">{selectedUser.country}</p>
                 </div>
                 <div>
-                  <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">Face ID status</p>
+                  <p className="text-xs font-semibold text-muted">Face ID status</p>
                   <p className="mt-0.5">
-                    <span className={`inline-block rounded-full px-2 py-0.5 text-[0.68rem] font-bold uppercase ${
+                    <span className={`inline-block rounded-full px-2 py-0.5 text-[0.68rem] font-bold ${
                       selectedUser.faceIdData ? 'bg-ok/10 text-ok' : 'bg-danger/10 text-danger'
                     }`}>
                       {selectedUser.faceIdData ? 'Enrolled' : 'Missing'}
@@ -707,8 +701,8 @@ const UsersList = () => {
                 </div>
                 <div className="col-span-2 border-t border-line/40 pt-3">
                   <div className="flex items-center justify-between mb-1.5">
-                    <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">
-                      Assigned Courses ({selectedUser.assignedCourses?.length || 0})
+                    <p className="text-xs font-semibold text-muted">
+                      Assigned courses ({selectedUser.assignedCourses?.length || 0})
                     </p>
                     <button
                       type="button"
@@ -719,7 +713,7 @@ const UsersList = () => {
                       }}
                       className="text-xs text-sky hover:underline cursor-pointer border-0 bg-transparent font-medium"
                     >
-                      Manage Assignments
+                      Manage assignments
                     </button>
                   </div>
                   {selectedUser.assignedCourses && selectedUser.assignedCourses.length > 0 ? (
@@ -729,7 +723,6 @@ const UsersList = () => {
                           key={c.id}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-sky/10 text-sky border border-sky/20"
                         >
-                          <span>📚</span>
                           <span>{c.title}</span>
                         </span>
                       ))}
@@ -739,7 +732,7 @@ const UsersList = () => {
                   )}
                 </div>
                 <div className="col-span-2">
-                  <p className="text-[0.7rem] font-semibold tracking-wider text-muted uppercase">Registered At</p>
+                  <p className="text-xs font-semibold text-muted">Registered at</p>
                   <p className="mt-0.5 font-semibold text-fg">
                     {new Date(selectedUser.registeredAt).toLocaleString()}
                   </p>
@@ -764,7 +757,7 @@ const UsersList = () => {
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </svg>
-                Delete User
+                Delete user
               </button>
               <button
                 type="button"
@@ -781,12 +774,12 @@ const UsersList = () => {
 
       {deletingUser && createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-modal-title"
         >
-          <div className="relative w-full max-w-md rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto animate-rise-in">
+          <div className="relative w-full max-w-md rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto">
             <div className="flex items-center gap-3.5 border-b border-line pb-4">
               <div className="h-10 w-10 rounded-2xl bg-danger/15 text-danger flex items-center justify-center shrink-0 border border-danger/30">
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
@@ -795,7 +788,7 @@ const UsersList = () => {
               </div>
               <div>
                 <h2 id="delete-modal-title" className="font-display text-lg font-bold text-fg">
-                  Delete User Account
+                  Delete user Account
                 </h2>
                 <p className="text-xs text-muted">Permanent deletion requires admin verification</p>
               </div>
@@ -808,7 +801,7 @@ const UsersList = () => {
                   <p className="text-fg font-bold text-sm">{deletingUser.fullName}</p>
                   <p className="text-xs text-muted font-mono">{deletingUser.email} • FIN: {deletingUser.finNumber}</p>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold uppercase border border-line">
+                <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold border border-line">
                   {deletingUser.role || 'STUDENT'}
                 </span>
               </div>
@@ -816,15 +809,15 @@ const UsersList = () => {
               {/* Step 1: Checkbox Course Unassignment */}
               <div className="pt-2.5 border-t border-line/60">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-bold text-orange uppercase tracking-wider flex items-center gap-1.5">
-                    <span>📋</span> Step 1: Check to Unassign Courses
+                  <span className="text-xs font-bold text-orange-700 flex items-center gap-1.5">
+                    Step 1: Check to Unassign Courses
                   </span>
                   {deletingUserAssignedCourses.length > 0 && (
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition ${
+                      className={`text-xs font-bold px-2 py-0.5 rounded-full border transition ${
                         allAssignedCoursesChecked
-                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                          : 'bg-orange/15 text-orange border-orange/30'
+                          ? 'bg-emerald-500/15 text-ok border-emerald-500/30'
+                          : 'bg-orange/15 text-orange-700 border-orange/30'
                       }`}
                     >
                       {unassignSelection.length} of {deletingUserAssignedCourses.length} Unassigned
@@ -834,21 +827,21 @@ const UsersList = () => {
 
                 {deletingUserAssignedCourses.length > 0 ? (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[11px] text-muted">
+                    <div className="flex items-center justify-between text-xs text-muted">
                       <span>Select course(s) to unassign:</span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={selectAllUnassign}
-                          className="text-sky hover:underline font-semibold cursor-pointer border-0 bg-transparent p-0 text-[11px]"
+                          className="text-sky hover:underline font-semibold cursor-pointer border-0 bg-transparent p-0 text-xs"
                         >
-                          Select All
+                          Select all
                         </button>
                         <span>•</span>
                         <button
                           type="button"
                           onClick={clearAllUnassign}
-                          className="text-muted hover:text-fg font-semibold cursor-pointer border-0 bg-transparent p-0 text-[11px]"
+                          className="text-muted hover:text-fg font-semibold cursor-pointer border-0 bg-transparent p-0 text-xs"
                         >
                           Clear
                         </button>
@@ -871,7 +864,7 @@ const UsersList = () => {
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => toggleUnassignCourse(c.id)}
-                              className="h-4 w-4 rounded border-line text-orange accent-orange cursor-pointer"
+                              className="h-4 w-4 rounded border-line text-orange-700 accent-orange cursor-pointer"
                             />
                             <div className="flex-1 min-w-0">
                               <p className={`font-semibold truncate ${isChecked ? 'text-fg' : 'text-muted'}`}>
@@ -879,9 +872,9 @@ const UsersList = () => {
                               </p>
                             </div>
                             <span
-                              className={`text-[10px] px-2 py-0.5 rounded-md font-bold uppercase shrink-0 border ${
+                              className={`text-xs px-2 py-0.5 rounded-md font-bold shrink-0 border ${
                                 isChecked
-                                  ? 'bg-orange/20 text-orange border-orange/30'
+                                  ? 'bg-orange/20 text-orange-700 border-orange/30'
                                   : 'bg-muted/10 text-muted border-line'
                               }`}
                             >
@@ -893,17 +886,17 @@ const UsersList = () => {
                     </div>
 
                     {!allAssignedCoursesChecked ? (
-                      <p className="text-[11px] text-amber-400 mt-1.5 flex items-center gap-1 leading-snug">
-                        <span>⚠️</span> Please check the box to unassign all courses before admin deletes this user.
+                      <p className="text-xs text-orange-800 mt-1.5 flex items-center gap-1 leading-snug">
+                        Please check the box to unassign all courses before admin deletes this user.
                       </p>
                     ) : (
-                      <p className="text-[11px] text-emerald-400 mt-1.5 flex items-center gap-1 leading-snug font-medium">
+                      <p className="text-xs text-ok mt-1.5 flex items-center gap-1 leading-snug font-medium">
                         <span>✓</span> All assigned courses marked for unassignment.
                       </p>
                     )}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-emerald-400 font-medium italic mt-1 flex items-center gap-1">
+                  <p className="text-xs text-ok font-medium italic mt-1 flex items-center gap-1">
                     <span>✓</span> No active courses assigned to this user. You can proceed directly.
                   </p>
                 )}
@@ -913,7 +906,7 @@ const UsersList = () => {
             {/* Step 2: Admin Password Verification Input Form */}
             <form onSubmit={handleConfirmDelete} className="mt-4 space-y-3">
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-muted flex items-center justify-between">
+                <label className="text-xs font-bold text-muted flex items-center justify-between">
                   <span>Step 2: Enter Admin Password to Authorize</span>
                   <span className="text-danger">*Required</span>
                 </label>
@@ -936,12 +929,12 @@ const UsersList = () => {
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-fg text-xs p-1 cursor-pointer border-0 bg-transparent"
                     title={showAdminPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showAdminPassword ? '🙈' : '👁️'}
+                    {showAdminPassword ? 'Hide' : 'Show'}
                   </button>
                 </div>
                 {deletePasswordError && (
                   <p className="text-xs text-danger font-medium mt-1.5 flex items-center gap-1 animate-fadeIn">
-                    <span>⚠️</span> {deletePasswordError}
+                    {deletePasswordError}
                   </p>
                 )}
               </div>
@@ -985,15 +978,15 @@ const UsersList = () => {
 
       {editingUser && createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-modal-title"
         >
-          <div className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto animate-rise-in">
+          <div className="relative w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto">
             <div className="flex items-center justify-between border-b border-line pb-4">
               <h2 id="edit-modal-title" className="font-display text-xl font-semibold text-fg">
-                Edit User
+                Edit user
               </h2>
               <button
                 type="button"
@@ -1007,7 +1000,7 @@ const UsersList = () => {
             
             <form onSubmit={handleSaveEdit} className="mt-4 space-y-3.5" autoComplete="off">
               <div className="flex flex-col gap-1.5">
-                <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                <label className="text-[0.75rem] font-semibold text-muted">
                   Full name
                 </label>
                 <input
@@ -1022,10 +1015,10 @@ const UsersList = () => {
 
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                  <label className="text-[0.75rem] font-semibold text-muted">
                     FIN number <span className="text-danger">*</span>
                   </label>
-                  <span className={`text-[11px] font-mono ${editForm.finNumber.length === 9 ? 'text-ok font-semibold' : editForm.finNumber.length > 0 ? 'text-sky' : 'text-muted'}`}>
+                  <span className={`text-xs font-mono ${editForm.finNumber.length === 9 ? 'text-ok font-semibold' : editForm.finNumber.length > 0 ? 'text-sky' : 'text-muted'}`}>
                     {editForm.finNumber.length}/9 chars
                   </span>
                 </div>
@@ -1035,17 +1028,17 @@ const UsersList = () => {
                   maxLength={9}
                   value={editForm.finNumber}
                   onChange={(e) => setEditForm(prev => ({ ...prev, finNumber: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 9) }))}
-                  className="w-full rounded-xl border border-line bg-ink/50 px-4 py-3 text-[0.95rem] font-mono text-fg outline-none transition placeholder:text-muted/60 hover:border-sky/40 focus:border-sky tracking-wider"
+                  className="w-full rounded-xl border border-line bg-ink/50 px-4 py-3 text-[0.95rem] font-mono text-fg outline-none transition placeholder:text-muted/60 hover:border-sky/40 focus:border-sky"
                 />
                 {editErrors.finNumber ? (
                   <p className="text-xs text-danger">{editErrors.finNumber}</p>
                 ) : (
-                  <p className="text-[11px] text-muted">Fixed 9-character format (e.g. S1234567A, F1234567M)</p>
+                  <p className="text-xs text-muted">Fixed 9-character format (e.g. S1234567A, F1234567M)</p>
                 )}
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                <label className="text-[0.75rem] font-semibold text-muted">
                   Email
                 </label>
                 <input
@@ -1061,7 +1054,7 @@ const UsersList = () => {
 
               <div className="grid grid-cols-2 gap-3.5">
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                  <label className="text-[0.75rem] font-semibold text-muted">
                     Country
                   </label>
                   <CountrySelect
@@ -1078,11 +1071,11 @@ const UsersList = () => {
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
-                      Mobile Number
+                    <label className="text-[0.75rem] font-semibold text-muted">
+                      Mobile number
                     </label>
                     {editForm.country && (
-                      <span className="text-[11px] font-mono text-sky flex items-center gap-1">
+                      <span className="text-xs font-mono text-sky flex items-center gap-1">
                         <span>{getCountry(editForm.country)?.flag}</span>
                         <span className="font-semibold">{getCountryDialCode(editForm.country)}</span>
                       </span>
@@ -1099,7 +1092,7 @@ const UsersList = () => {
                   {editErrors.phone ? (
                     <p className="text-xs text-danger">{editErrors.phone}</p>
                   ) : (
-                    <p className="text-[11px] text-muted">
+                    <p className="text-xs text-muted">
                       {editForm.country
                         ? `Dial code (${getCountryDialCode(editForm.country)}) added for ${editForm.country}.`
                         : 'Country code updates when selecting country.'}
@@ -1109,7 +1102,7 @@ const UsersList = () => {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                <label className="text-[0.75rem] font-semibold text-muted">
                   Language
                 </label>
                 <select
@@ -1117,14 +1110,14 @@ const UsersList = () => {
                   onChange={(e) => setEditForm(prev => ({ ...prev, preferLanguage: e.target.value }))}
                   className="w-full rounded-xl border border-line bg-ink/50 px-4 py-3 text-[0.95rem] text-fg outline-none transition placeholder:text-muted/60 hover:border-sky/40 focus:border-sky"
                 >
-                  {LANGUAGES.map(lang => (
-                    <option key={lang.value} value={lang.value}>{lang.label}</option>
+                  {LANGUAGE_OPTIONS.map(lang => (
+                    <option key={lang.value} value={lang.value}>{lang.name}</option>
                   ))}
                 </select>
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                <label className="text-[0.75rem] font-semibold text-muted">
                   Password
                 </label>
                 <input
@@ -1138,11 +1131,11 @@ const UsersList = () => {
                 />
               </div>
 
-              {/* Assigned Courses Section in Edit User */}
+              {/* Assigned courses Section in Edit user */}
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
-                    Assigned Courses ({editForm.assignedCourseIds?.length || 0})
+                  <label className="text-[0.75rem] font-semibold text-muted">
+                    Assigned courses ({editForm.assignedCourseIds?.length || 0})
                   </label>
                   {allCourses.length > 0 && (
                     <div className="flex gap-2 text-xs">
@@ -1199,12 +1192,12 @@ const UsersList = () => {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[0.75rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                <label className="text-[0.75rem] font-semibold text-muted">
                   Face ID Biometrics
                 </label>
                 <div className="flex items-center gap-3 rounded-xl border border-line bg-ink/50 p-3">
-                  {editForm.faceIdData && editForm.faceIdData.startsWith('data:image/') ? (
-                    <img src={editForm.faceIdData} alt="Enrolled Face" className="h-12 w-12 rounded-lg object-cover" />
+                  {editForm.faceIdData ? (
+                    <img loading="lazy" src={editForm.faceIdData} alt="Enrolled Face" className="h-12 w-12 rounded-lg object-cover" />
                   ) : (
                     <div className="grid h-12 w-12 place-items-center rounded-lg bg-ink text-muted font-bold text-sm">
                       ?
@@ -1215,13 +1208,13 @@ const UsersList = () => {
                       {editForm.faceIdData ? 'Face ID Enrolled' : 'Face ID Missing'}
                     </p>
                     <p className="text-[0.65rem] text-muted leading-tight">
-                      Enroll or update user biometric authentication.
+                      Set up or update Face ID for this user.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={openCamera}
-                    className="cursor-pointer rounded-lg bg-sky px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-105"
+                    className="cursor-pointer rounded-lg bg-navy px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-105"
                   >
                     {editForm.faceIdData ? 'Re-register' : 'Register'}
                   </button>
@@ -1239,7 +1232,7 @@ const UsersList = () => {
                 <button
                   type="submit"
                   disabled={updating}
-                  className="flex-1 cursor-pointer rounded-xl border-0 bg-sky px-4 py-3 font-semibold text-white transition hover:brightness-105 disabled:opacity-60"
+                  className="flex-1 cursor-pointer rounded-xl border-0 bg-navy px-4 py-3 font-semibold text-white transition hover:brightness-105 disabled:opacity-60"
                 >
                   {updating ? 'Saving…' : 'Save Changes'}
                 </button>
@@ -1252,8 +1245,8 @@ const UsersList = () => {
 
 
       {cameraOpen && createPortal(
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 bg-navy/70 backdrop-blur-md">
-          <div className="w-full max-w-sm rounded-3xl border border-line bg-panel p-6 text-center shadow-2xl animate-rise-in">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 bg-navy/70">
+          <div className="w-full max-w-sm rounded-3xl border border-line bg-panel p-6 text-center shadow-2xl">
             <h3 className="font-display text-lg font-semibold text-fg">Capture Face ID</h3>
             <p className="mt-1 text-xs text-muted">Look directly into the camera during verification.</p>
             
@@ -1275,7 +1268,7 @@ const UsersList = () => {
                 <div className="absolute inset-0 grid place-items-center bg-ink/75">
                   <div className="space-y-2">
                     <div className="h-6 w-6 animate-spin rounded-full border-2 border-sky border-t-transparent mx-auto"></div>
-                    <p className="text-xs text-sky font-semibold">Capturing biometrics...</p>
+                    <p className="text-xs text-sky font-semibold">Scanning the face...</p>
                   </div>
                 </div>
               )}
@@ -1295,7 +1288,7 @@ const UsersList = () => {
                   type="button"
                   onClick={startCapturing}
                   disabled={capturing}
-                  className="flex-1 cursor-pointer rounded-xl border-0 bg-sky px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
+                  className="flex-1 cursor-pointer rounded-xl border-0 bg-navy px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-105 disabled:opacity-50"
                 >
                   Capture
                 </button>
@@ -1308,22 +1301,19 @@ const UsersList = () => {
 
       {progressUser && createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="progress-modal-title"
         >
-          <div className="relative w-full max-w-2xl rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto max-h-[85vh] flex flex-col justify-between overflow-hidden animate-rise-in">
+          <div className="relative w-full max-w-2xl rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto max-h-[85vh] flex flex-col justify-between overflow-hidden">
             
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-line pb-4 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-sky/10 border border-sky/20 text-sky grid place-items-center font-bold text-lg">
-                  📈
-                </div>
                 <div>
                   <h2 id="progress-modal-title" className="font-display text-lg sm:text-xl font-semibold text-fg">
-                    User Course Progress
+                    User course progress
                   </h2>
                   <p className="text-xs text-muted">
                     {progressUser.fullName} ({progressUser.email}) • FIN: {progressUser.finNumber}
@@ -1352,7 +1342,7 @@ const UsersList = () => {
                 </div>
               ) : !userProgressData || !userProgressData.courses || userProgressData.courses.length === 0 ? (
                 <div className="py-12 text-center border border-dashed border-line rounded-2xl bg-ink p-6">
-                  <p className="text-sm font-semibold text-fg">No Course Activity Found</p>
+                  <p className="text-sm font-semibold text-fg">No course activity found</p>
                   <p className="text-xs text-muted mt-1">This user has not started any course modules yet.</p>
                 </div>
               ) : (
@@ -1360,19 +1350,19 @@ const UsersList = () => {
                   {/* Summary Metrics */}
                   <div className="grid grid-cols-3 gap-3 p-4 rounded-2xl bg-ink border border-line text-center">
                     <div>
-                      <p className="text-[10px] uppercase font-bold text-muted">Completed</p>
-                      <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                      <p className="text-xs font-bold text-muted">Completed</p>
+                      <p className="text-lg font-bold text-ok mt-0.5">
                         {userProgressData.courses.filter(c => c.completed).length}
                       </p>
                     </div>
                     <div>
-                      <p className="text-[10px] uppercase font-bold text-muted">In Progress</p>
+                      <p className="text-xs font-bold text-muted">In progress</p>
                       <p className="text-lg font-bold text-sky mt-0.5">
                         {userProgressData.courses.filter(c => !c.completed && c.progress > 0).length}
                       </p>
                     </div>
                     <div>
-                      <p className="text-[10px] uppercase font-bold text-muted">Total Courses</p>
+                      <p className="text-xs font-bold text-muted">Total courses</p>
                       <p className="text-lg font-bold text-fg mt-0.5">
                         {userProgressData.courses.length}
                       </p>
@@ -1390,14 +1380,14 @@ const UsersList = () => {
                               Modules {c.completedCount} of {c.totalLessons} finished
                             </p>
                           </div>
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                          <span className={`px-2.5 py-1 rounded-full text-xs font-bold shrink-0 ${
                             c.completed
-                              ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
+                              ? 'bg-emerald-500/10 text-ok border border-emerald-500/20'
                               : c.progress > 0
                               ? 'bg-sky/10 text-sky border border-sky/20'
                               : 'bg-slate-500/10 text-slate-500 border border-slate-500/20'
                           }`}>
-                            {c.completed ? '✓ Verified Certificate' : c.progress > 0 ? `${c.progress}% In Progress` : 'Not Started'}
+                            {c.completed ? '✓ Verified Certificate' : c.progress > 0 ? `${c.progress}% In progress` : 'Not Started'}
                           </span>
                         </div>
 
@@ -1411,7 +1401,7 @@ const UsersList = () => {
                               style={{ width: `${c.progress}%` }}
                             />
                           </div>
-                          <div className="flex justify-between items-center text-[10px] text-muted font-medium">
+                          <div className="flex justify-between items-center text-xs text-muted font-medium">
                             <span>{c.progress}% Completed</span>
                             {c.updatedAt && <span>Updated: {new Date(c.updatedAt).toLocaleDateString()}</span>}
                           </div>
@@ -1441,24 +1431,21 @@ const UsersList = () => {
         document.body
       )}
 
-      {/* Assign Courses Modal */}
+      {/* Assign courses Modal */}
       {assignModalUser && createPortal(
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 bg-navy/60 overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="assign-modal-title"
         >
-          <div className="relative w-full max-w-lg rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto animate-rise-in max-h-[85vh] flex flex-col justify-between overflow-hidden">
+          <div className="relative w-full max-w-lg rounded-3xl border border-line bg-panel p-6 shadow-2xl my-auto max-h-[85vh] flex flex-col justify-between overflow-hidden">
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-line pb-4 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-orange/10 border border-orange/20 text-orange grid place-items-center font-bold text-lg">
-                  📚
-                </div>
                 <div>
                   <h2 id="assign-modal-title" className="font-display text-lg sm:text-xl font-semibold text-fg">
-                    Assign Courses
+                    Assign courses
                   </h2>
                   <p className="text-xs text-muted">
                     {assignModalUser.fullName} ({assignModalUser.email}) • FIN: {assignModalUser.finNumber}
@@ -1519,9 +1506,8 @@ const UsersList = () => {
                   const totalLessons = curriculumData.lessons?.length || (curriculumData.curriculum?.length || 1);
 
                   return (
-                    <div
+                    <label
                       key={c.id}
-                      onClick={() => toggleCourseSelection(c.id)}
                       className={`flex items-start gap-3 p-3.5 rounded-2xl border transition cursor-pointer select-none ${
                         isChecked
                           ? 'border-sky/60 bg-sky/5 shadow-sm'
@@ -1531,10 +1517,7 @@ const UsersList = () => {
                       <input
                         type="checkbox"
                         checked={isChecked}
-                        onChange={(e) => {
-                          e.stopPropagation();
-                          toggleCourseSelection(c.id);
-                        }}
+                        onChange={() => toggleCourseSelection(c.id)}
                         className="mt-0.5 h-4 w-4 rounded text-sky focus:ring-sky/40 border-line cursor-pointer"
                       />
                       <div className="min-w-0 flex-1">
@@ -1542,20 +1525,20 @@ const UsersList = () => {
                           <h4 className={`text-xs font-bold leading-snug truncate ${isChecked ? 'text-sky' : 'text-fg'}`}>
                             {c.title}
                           </h4>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-ink border border-line text-muted uppercase font-bold shrink-0">
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-ink border border-line text-muted font-bold shrink-0">
                             {c.fileName ? (c.fileName.includes('.') ? c.fileName.split('.').pop().toUpperCase() : 'DOC') : 'COURSE'}
                           </span>
                         </div>
-                        <p className="text-[11px] text-muted line-clamp-1 mt-0.5">
+                        <p className="text-xs text-muted line-clamp-1 mt-0.5">
                           {c.description || 'AI tutor course module'}
                         </p>
-                        <div className="flex items-center gap-3 text-[10px] text-muted mt-1.5 font-medium">
-                          <span>📖 {totalLessons} Lessons</span>
+                        <div className="flex items-center gap-3 text-xs text-muted mt-1.5 font-medium">
+                          <span>{totalLessons} Lessons</span>
                           <span>•</span>
                           <span>{isChecked ? '✓ Assigned to learner' : 'Not assigned'}</span>
                         </div>
                       </div>
-                    </div>
+                    </label>
                   );
                 })
               )}
@@ -1563,9 +1546,9 @@ const UsersList = () => {
 
             {/* Modal Footer */}
             <div className="pt-3 border-t border-line flex items-center justify-between shrink-0">
-              <span className="text-[11px] text-muted">
+              <span className="text-xs text-muted">
                 {assignedCourseSelection.length === 0
-                  ? '⚠️ No courses assigned (learner will see empty dashboard)'
+                  ? 'No courses assigned (learner will see empty dashboard)'
                   : 'Learner can play only selected courses'}
               </span>
               <div className="flex gap-2">
@@ -1580,9 +1563,9 @@ const UsersList = () => {
                   type="button"
                   disabled={savingAssignments}
                   onClick={handleSaveAssignments}
-                  className="cursor-pointer rounded-xl border-0 bg-orange px-5 py-2.5 text-xs font-bold text-white shadow-md hover:brightness-105 transition disabled:opacity-60"
+                  className="cursor-pointer rounded-xl border-0 bg-orange px-5 py-2.5 text-xs font-bold text-navy shadow-md hover:brightness-105 transition disabled:opacity-60"
                 >
-                  {savingAssignments ? 'Saving...' : 'Save Assignments'}
+                  {savingAssignments ? 'Saving...' : 'Save changes'}
                 </button>
               </div>
             </div>

@@ -68,11 +68,10 @@ function drawSealBadge(pdf, cx, cy, radius = 13) {
  * @param {Object} params
  * @param {Object} params.course - Course data (with title)
  * @param {Object} params.user - User data (with fullName / name / firstName)
- * @param {number} [params.scorePercentage=80] - Score percentage
  * @param {string} [params.formattedDate] - Formatted date string
  * @param {string} [params.fileName] - Optional custom file name
  */
-export async function downloadCertificateDirect({ course, user, scorePercentage = 80, formattedDate, fileName }) {
+export async function downloadCertificateDirect({ course, user, formattedDate, fileName }) {
   const studentName = (
     user?.fullName ||
     user?.name ||
@@ -242,7 +241,6 @@ export async function downloadCertificateFromElement(element, { courseTitle = 'S
   return downloadCertificateDirect({
     course: { title: courseTitle },
     user,
-    scorePercentage: 80,
     fileName
   })
 }

@@ -140,7 +140,7 @@ export default function SuperAdminDashboard() {
       const res = await api.getSuperAdmins();
       setSuperAdmins(res.superAdmins || res.admins || []);
     } catch (err) {
-      console.error('Failed to load Super Admins:', err);
+      console.error('Failed to load Super admins:', err);
     } finally {
       setLoadingSuperAdmins(false);
     }
@@ -237,7 +237,7 @@ export default function SuperAdminDashboard() {
       setSlugStatus({
         checking: false,
         available: false,
-        message: `Slug "${slug}" is already used${localMatch.name ? ` by "${localMatch.name}"` : ''}. Please enter a different slug or click Auto Generate.`
+        message: `Company code "${slug}" is already used${localMatch.name ? ` by "${localMatch.name}"` : ''}. Please enter a different code or click Auto Generate.`
       });
       return;
     }
@@ -249,12 +249,12 @@ export default function SuperAdminDashboard() {
         const res = await api.checkCompanySlug(slug);
         if (cancelled) return;
         if (res.available) {
-          setSlugStatus({ checking: false, available: true, message: 'Slug is available.' });
+          setSlugStatus({ checking: false, available: true, message: 'This code is available.' });
         } else {
           setSlugStatus({
             checking: false,
             available: false,
-            message: `Slug "${slug}" is already used${res.existingCompanyName ? ` by "${res.existingCompanyName}"` : ''}. Please enter a different slug or click Auto Generate.`
+            message: `Company code "${slug}" is already used${res.existingCompanyName ? ` by "${res.existingCompanyName}"` : ''}. Please enter a different code or click Auto Generate.`
           });
         }
       } catch (_) {
@@ -486,7 +486,7 @@ export default function SuperAdminDashboard() {
   );
 
   return (
-    <div className="h-screen w-screen bg-[#f8fafc] text-[#0f172a] flex font-sans overflow-hidden">
+    <div className="h-screen w-screen bg-ink text-navy flex font-sans overflow-hidden">
       {/* 1. SEPARATE SIDEBAR COMPONENT */}
       <SuperAdminSidebar
         activeTab={activeTab}
@@ -513,10 +513,10 @@ export default function SuperAdminDashboard() {
               </svg>
             </button>
             <div>
-              <h1 className="text-lg font-bold text-[#0f172a] tracking-tight">
+              <h1 className="text-lg font-bold text-navy tracking-tight">
                 {activeTab === 'companies'
-                  ? 'Companies Directory'
-                  : 'Platform Super Administrators'}
+                  ? 'Companies'
+                  : 'Super admins'}
               </h1>
               <p className="text-xs text-slate-500">
                 {activeTab === 'superAdmins'
@@ -533,12 +533,12 @@ export default function SuperAdminDashboard() {
                   setCreateSuperAdminError(null);
                   setShowCreateSuperAdminModal(true);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-[#f06400] hover:bg-[#e05800] text-white font-semibold text-xs shadow-sm shadow-orange-500/25 transition-all flex items-center space-x-2 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-orange hover:bg-orange-hot text-navy font-semibold text-xs shadow-sm transition-all flex items-center space-x-2 cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
                 </svg>
-                <span>Add Super Admin</span>
+                <span>Add super admin</span>
               </button>
             ) : (
               <button
@@ -548,12 +548,12 @@ export default function SuperAdminDashboard() {
                   setSlugManual(false);
                   setShowCreateModal(true);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-[#f06400] hover:bg-[#e05800] text-white font-semibold text-xs shadow-sm shadow-orange-500/25 transition-all flex items-center space-x-2 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-orange hover:bg-orange-hot text-navy font-semibold text-xs shadow-sm transition-all flex items-center space-x-2 cursor-pointer"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                 </svg>
-                <span>Create New Company</span>
+                <span>Create company</span>
               </button>
             )}
           </div>
@@ -566,7 +566,7 @@ export default function SuperAdminDashboard() {
             {actionSuccess && (
               <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between shadow-xs">
                 <div className="flex items-center space-x-2 font-medium">
-                  <svg className="w-4 h-4 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-4 h-4 text-ok shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
                   <span>{actionSuccess}</span>
@@ -579,37 +579,29 @@ export default function SuperAdminDashboard() {
 
             {/* KPI Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-3.5">
-            <div
-              onClick={() => setActiveTab('companies')}
-              className={`bg-white border rounded-xl p-3.5 sm:p-4 shadow-xs cursor-pointer transition-all ${activeTab === 'companies' ? 'border-[#0e2246] ring-2 ring-blue-100' : 'border-slate-200 hover:border-slate-300'
-                }`}
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4"
             >
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Companies</div>
-              <div className="text-2xl font-bold text-[#0f172a] mt-1.5">{companies.length}</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Registered organizations</div>
+              <div className="text-xs font-bold text-slate-400">Total companies</div>
+              <div className="text-2xl font-bold text-navy mt-1.5">{companies.length}</div>
+              <div className="text-xs text-slate-500 mt-0.5">Registered organizations</div>
             </div>
 
-            <div
-              onClick={() => setActiveTab('companies')}
-              className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 shadow-xs transition-all hover:border-slate-300 cursor-pointer"
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4"
             >
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Active Organizations</div>
-              <div className="text-2xl font-bold text-[#0e2246] mt-1.5">
+              <div className="text-xs font-bold text-slate-400">Active organizations</div>
+              <div className="text-2xl font-bold text-navy mt-1.5">
                 {companies.filter(c => c.status === 'ACTIVE').length}
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Operational companies</div>
+              <div className="text-xs text-slate-500 mt-0.5">Operational companies</div>
             </div>
 
-            <div
-              onClick={() => setActiveTab('superAdmins')}
-              className={`bg-white border rounded-xl p-3.5 sm:p-4 shadow-xs cursor-pointer transition-all ${activeTab === 'superAdmins' ? 'border-[#0e2246] ring-2 ring-blue-100' : 'border-slate-200 hover:border-slate-300'
-                }`}
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4"
             >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Super Admins</span>
+                <span className="text-xs font-bold text-slate-400">Super admins</span>
               </div>
-              <div className="text-2xl font-bold text-[#f06400] mt-1.5">{superAdmins.length}</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Platform administrators</div>
+              <div className="text-2xl font-bold text-orange-700 mt-1.5">{superAdmins.length}</div>
+              <div className="text-xs text-slate-500 mt-0.5">Platform administrators</div>
             </div>
           </div>
 
@@ -621,7 +613,7 @@ export default function SuperAdminDashboard() {
                 <div className="relative flex-1 max-w-md">
                   <input
                     type="text"
-                    placeholder="Search by company, slug, NRIC/FIN, admin..."
+                    placeholder="Search by company, code, NRIC/FIN or admin"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-400 focus:ring-3 focus:ring-blue-100 transition-all shadow-xs"
@@ -649,49 +641,49 @@ export default function SuperAdminDashboard() {
                 {error ? (
                   <div className="p-8 text-center text-red-600 text-xs">
                     <p>{error}</p>
-                    <button onClick={loadCompanies} className="mt-3 text-xs text-[#0e2246] underline font-semibold">Try again</button>
+                    <button onClick={loadCompanies} className="mt-3 text-xs text-navy underline font-semibold">Try again</button>
                   </div>
                 ) : filteredCompanies.length === 0 ? (
                   <div className="p-12 text-center text-slate-500">
                     <p className="text-sm font-semibold text-slate-700">No companies found.</p>
-                    <p className="text-xs text-slate-400 mt-1">Click "Create New Company" to register your first organization.</p>
+                    <p className="text-xs text-slate-400 mt-1">Click "Create company" to register your first organization.</p>
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
-                        <tr className="border-b border-slate-100 bg-slate-50/70 text-slate-500 uppercase tracking-wider font-bold text-[11px]">
-                          <th className="py-3.5 px-4">Company & Slug</th>
-                          <th className="py-3.5 px-4">Primary Admin</th>
+                        <tr className="border-b border-slate-100 bg-slate-50/70 text-slate-500 font-bold text-xs">
+                          <th className="py-3.5 px-4">Company</th>
+                          <th className="py-3.5 px-4">Primary admin</th>
                           <th className="py-3.5 px-4">NRIC/FIN & Phone</th>
                           <th className="py-3.5 px-4">Department</th>
                           <th className="py-3.5 px-4">Status</th>
-                          <th className="py-3.5 px-4">Created Date</th>
+                          <th className="py-3.5 px-4">Created date</th>
                           <th className="py-3.5 px-4 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {filteredCompanies.map((c) => (
-                          <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
-                            <td className="py-3.5 px-4 font-semibold text-[#0f172a]">
-                              <div className="text-[13px]">{c.name}</div>
-                              <div className="flex items-center space-x-1 mt-1 font-mono text-[11px] text-blue-700 font-normal">
-                                <span className="bg-[#edf4fe] border border-blue-200 px-1.5 py-0.5 rounded">
-                                  slug: {c.code}
+                          <tr key={c.id}>
+                            <td className="py-3.5 px-4 font-semibold text-navy">
+                              <div className="text-sm">{c.name}</div>
+                              <div className="flex items-center space-x-1 mt-1 font-mono text-xs text-blue-700 font-normal">
+                                <span className="bg-slate-100 border border-blue-200 px-1.5 py-0.5 rounded">
+                                  Code: {c.code}
                                 </span>
                               </div>
                             </td>
                             <td className="py-3.5 px-4">
                               <div className="font-semibold text-slate-900">{c.fullName || 'Company Admin'}</div>
-                              <div className="text-slate-500 text-[11px] font-mono">{c.adminEmail}</div>
+                              <div className="text-slate-500 text-xs font-mono">{c.adminEmail}</div>
                             </td>
                             <td className="py-3.5 px-4 font-mono">
                               <div className="text-slate-900 font-medium">{c.nricFin || '—'}</div>
-                              <div className="text-slate-500 text-[11px]">{c.phone || '—'}</div>
+                              <div className="text-slate-500 text-xs">{c.phone || '—'}</div>
                             </td>
                             <td className="py-3.5 px-4 text-slate-600">
                               {c.department ? (
-                                <span className="px-2 py-0.5 rounded text-[11px] bg-slate-100 border border-slate-200 text-slate-700 font-medium">
+                                <span className="px-2 py-0.5 rounded text-xs bg-slate-100 border border-slate-200 text-slate-700 font-medium">
                                   {c.department}
                                 </span>
                               ) : (
@@ -700,12 +692,12 @@ export default function SuperAdminDashboard() {
                             </td>
                             <td className="py-3.5 px-4">
                               <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${c.status === 'ACTIVE'
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${c.status === 'ACTIVE'
                                   ? 'bg-blue-50 text-blue-700 border border-blue-200'
                                   : 'bg-amber-50 text-amber-700 border border-amber-200'
                                   }`}
                               >
-                                {c.status}
+                                {c.status === 'ACTIVE' ? 'Active' : 'Suspended'}
                               </span>
                             </td>
                             <td className="py-3.5 px-4 text-slate-500">
@@ -717,7 +709,7 @@ export default function SuperAdminDashboard() {
                                 <button
                                   title="View Company Details"
                                   onClick={() => handleOpenViewModal(c)}
-                                  className="p-1.5 text-slate-600 hover:text-[#0e2246] hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+                                  className="p-1.5 text-slate-600 hover:text-navy hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer"
                                 >
                                   <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -782,14 +774,14 @@ export default function SuperAdminDashboard() {
               <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
                 <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <h2 className="text-base font-bold text-[#0f172a] flex items-center gap-2">
-                      <span>Platform Super Administrators</span>
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-[#f06400] border border-orange-200">
+                    <h2 className="text-base font-bold text-navy flex items-center gap-2">
+                      <span>Super admins</span>
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-700 border border-orange-200">
                         {superAdmins.length}
                       </span>
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
-                      Super Admins possess root-level credentials to provision company databases, manage subscriptions, and oversee platform security.
+                      Super admins possess root-level credentials to provision company databases, manage subscriptions, and oversee platform security.
                     </p>
                   </div>
 
@@ -798,18 +790,18 @@ export default function SuperAdminDashboard() {
                       setCreateSuperAdminError(null);
                       setShowCreateSuperAdminModal(true);
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-[#0e2246] hover:bg-[#1a3668] text-white font-semibold text-xs shadow-sm transition-all flex items-center space-x-2 shrink-0 cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-navy hover:bg-navy-mid text-white font-semibold text-xs shadow-sm transition-all flex items-center space-x-2 shrink-0 cursor-pointer"
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
                     </svg>
-                    <span>Create Super Admin</span>
+                    <span>Create super admin</span>
                   </button>
                 </div>
 
                 {loadingSuperAdmins ? (
                   <div className="p-12 text-center text-xs text-slate-500 flex flex-col items-center justify-center space-y-2">
-                    <svg className="animate-spin h-6 w-6 text-[#f06400]" viewBox="0 0 24 24">
+                    <svg className="animate-spin h-6 w-6 text-orange-700" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                     </svg>
@@ -822,12 +814,12 @@ export default function SuperAdminDashboard() {
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50/75 border-b border-slate-200 text-slate-600 uppercase font-semibold text-[10px] tracking-wider">
+                      <thead className="bg-slate-50/75 border-b border-slate-200 text-slate-600 font-semibold text-xs">
                         <tr>
                           <th className="py-3 px-5">Administrator</th>
-                          <th className="py-3 px-5">Email Address</th>
-                          <th className="py-3 px-5">Role & Privileges</th>
-                          <th className="py-3 px-5">Created Date</th>
+                          <th className="py-3 px-5">Email address</th>
+                          <th className="py-3 px-5">Role & privileges</th>
+                          <th className="py-3 px-5">Created date</th>
                           <th className="py-3 px-5 text-right">Actions</th>
                         </tr>
                       </thead>
@@ -836,22 +828,22 @@ export default function SuperAdminDashboard() {
                           const isCurrentUser =
                             session?.superAdmin?.id === admin.id || session?.superAdmin?.email === admin.email;
                           return (
-                            <tr key={admin.id} className="hover:bg-slate-50/75 transition-colors">
+                            <tr key={admin.id}>
                               <td className="py-3.5 px-5">
                                 <div className="flex items-center space-x-3">
-                                  <div className="w-9 h-9 rounded-xl bg-[#0e2246] text-white font-bold text-xs flex items-center justify-center shrink-0">
+                                  <div className="w-9 h-9 rounded-xl bg-navy text-white font-bold text-xs flex items-center justify-center shrink-0">
                                     {(admin.name || 'SA').substring(0, 2).toUpperCase()}
                                   </div>
                                   <div>
                                     <div className="font-bold text-slate-900 flex items-center gap-2">
                                       <span>{admin.name || 'Super Admin'}</span>
                                       {isCurrentUser && (
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                        <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200">
                                           You (Current Session)
                                         </span>
                                       )}
                                     </div>
-                                    <div className="text-[11px] text-slate-400 font-mono">
+                                    <div className="text-xs text-slate-400 font-mono">
                                       ID: {admin.id ? admin.id.substring(0, 8) + '...' : '—'}
                                     </div>
                                   </div>
@@ -861,12 +853,12 @@ export default function SuperAdminDashboard() {
                                 {admin.email}
                               </td>
                               <td className="py-3.5 px-5">
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5" />
-                                  Full Root Access
+                                  Full access
                                 </span>
                               </td>
-                              <td className="py-3.5 px-5 text-slate-500 text-[11px]">
+                              <td className="py-3.5 px-5 text-slate-500 text-xs">
                                 {new Date(admin.createdAt).toLocaleDateString(undefined, {
                                   year: 'numeric',
                                   month: 'short',
@@ -875,7 +867,7 @@ export default function SuperAdminDashboard() {
                               </td>
                               <td className="py-3.5 px-5 text-right">
                                 {isCurrentUser ? (
-                                  <span className="text-[11px] text-slate-400 italic">Protected</span>
+                                  <span className="text-xs text-slate-400 italic">Protected</span>
                                 ) : (
                                   <button
                                     onClick={() => handleDeleteSuperAdmin(admin)}
@@ -980,7 +972,7 @@ export default function SuperAdminDashboard() {
         deleteError={deleteError}
       />
 
-      {/* 5. Create Super Admin Modal */}
+      {/* 5. Create super admin Modal */}
       <CreateSuperAdminModal
         isOpen={showCreateSuperAdminModal}
         onClose={() => {

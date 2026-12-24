@@ -1,21 +1,81 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap');
 @import 'tailwindcss';
+
+/* Colours come from the SkillBridge logo: navy for structure, orange for the one main action,
+   its blue for links and focus, its red for errors. The greys are the same navy, thinned out. */
+/* A laptop with little height left under the browser bars. */
+@custom-variant short (@media (min-width: 1024px) and (max-height: 700px));
 
 @theme {
   --font-display: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
-  --font-body: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
-  --color-ink: #f3f7fc;
-  --color-navy: #0e2f5c;
-  --color-navy-mid: #1f6feb;
-  --color-orange: #f06a00;
-  --color-orange-hot: #ff8a1f;
-  --color-sky: #0284c7;
-  --color-muted: #5b7190;
-  --color-ok: #059669;
-  --color-danger: #e11d48;
-  --color-fg: #0f1b2d;
+  --font-body: var(--font-display);
+  --font-sans: var(--font-display);
+  --font-mono: var(--font-display);
+
+  --color-navy: #002d57;
+  --color-navy-mid: #0b437a;
+  --color-orange: #ff7a0a;
+  --color-orange-hot: #ff9438;
+  --color-sky: #1557d6;
+  --color-ink: #f3f6fa;
   --color-panel: #ffffff;
-  --color-line: #d7e2f0;
+  --color-line: #d7dfe9;
+  --color-fg: #06264a;
+  --color-muted: #51667f;
+  --color-ok: #0b7a53;
+  --color-danger: #c4162f;
+
+  --color-orange-50: #fff5ec;
+  --color-orange-100: #ffe7d1;
+  --color-orange-200: #ffcfa3;
+  --color-orange-300: #ffb06a;
+  --color-orange-400: #ff9438;
+  --color-orange-500: #ff7a0a;
+  --color-orange-600: #d65f00;
+  --color-orange-700: #ad4b00;
+  --color-orange-800: #843a00;
+  --color-orange-900: #5e2a00;
+
+  --color-slate-50: #f6f8fb;
+  --color-slate-100: #ecf0f5;
+  --color-slate-200: #d7dfe9;
+  --color-slate-300: #b6c3d2;
+  --color-slate-400: #60758d;
+  --color-slate-500: #51667f;
+  --color-slate-600: #3a5069;
+  --color-slate-700: #1d3b5b;
+  --color-slate-800: #0b2f56;
+  --color-slate-900: #002549;
+  --color-slate-950: #001a35;
+
+  --color-blue-50: #eff4ff;
+  --color-blue-100: #dbe6ff;
+  --color-blue-200: #b9cfff;
+  --color-blue-300: #8aafff;
+  --color-blue-400: #4f86ff;
+  --color-blue-500: #1a62ff;
+  --color-blue-600: #1557d6;
+  --color-blue-700: #1046ad;
+  --color-blue-800: #0c3585;
+  --color-blue-900: #08265f;
+
+  --color-red-50: #fdf0f2;
+  --color-red-100: #fadde1;
+  --color-red-200: #f3b9c1;
+  --color-red-300: #e98796;
+  --color-red-400: #dd4c62;
+  --color-red-500: #d01a35;
+  --color-red-600: #c4162f;
+  --color-red-700: #9e1025;
+  --color-red-800: #7a0c1c;
+  --color-rose-50: var(--color-red-50);
+  --color-rose-100: var(--color-red-100);
+  --color-rose-200: var(--color-red-200);
+  --color-rose-300: var(--color-red-300);
+  --color-rose-400: var(--color-red-400);
+  --color-rose-500: var(--color-red-500);
+  --color-rose-600: var(--color-red-600);
+  --color-rose-700: var(--color-red-700);
+  --color-rose-800: var(--color-red-800);
 }
 
 @layer base {
@@ -33,14 +93,31 @@
     font-family: var(--font-body);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
     color-scheme: light;
   }
 
   #root {
     width: 100%;
     min-height: 100svh;
+  }
+
+  :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-blue-500);
+    outline-offset: 2px;
+  }
+
+  button:active:not(:disabled) {
+    scale: 0.96;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   .no-scrollbar::-webkit-scrollbar {
@@ -87,40 +164,6 @@
   }
 }
 
-@keyframes float-orb {
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-  50% {
-    transform: translate(18px, 22px);
-  }
-}
-
-@keyframes grid-drift {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(64px);
-  }
-}
-
-@keyframes ring-pulse {
-  0% {
-    transform: scale(0.92);
-    opacity: 0.85;
-  }
-  70% {
-    transform: scale(1.12);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.12);
-    opacity: 0;
-  }
-}
-
 @keyframes bracket-breathe {
   0%,
   100% {
@@ -128,62 +171,6 @@
   }
   50% {
     transform: scale(1.04);
-  }
-}
-
-@keyframes soft-pulse {
-  0%,
-  100% {
-    opacity: 0.75;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-@keyframes scan-move {
-  0% {
-    top: 18px;
-  }
-  50% {
-    top: calc(100% - 20px);
-  }
-  100% {
-    top: 18px;
-  }
-}
-
-@keyframes sparkle-twinkle {
-  0%,
-  100% {
-    opacity: 0.55;
-    transform: scale(0.9) rotate(0deg);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.15) rotate(12deg);
-  }
-}
-
-@keyframes face-idle-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(255, 140, 33, 0.28);
-  }
-  50% {
-    transform: scale(1.03);
-    box-shadow: 0 0 0 12px rgba(255, 140, 33, 0);
-  }
-}
-
-@keyframes face-glow {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 0.7;
   }
 }
 
@@ -210,79 +197,18 @@
   animation: logo-in 1s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@utility animate-float-orb {
-  animation: float-orb 12s ease-in-out infinite;
-}
-
-@utility animate-float-orb-slow {
-  animation: float-orb 15s ease-in-out infinite reverse;
-}
-
-@utility animate-grid-drift {
-  animation: grid-drift 28s linear infinite;
-}
-
-@utility animate-ring-pulse {
-  animation: ring-pulse 1.6s ease-out infinite;
-}
-
 @utility animate-bracket-breathe {
   animation: bracket-breathe 1.4s ease-in-out infinite;
-}
-
-@utility animate-soft-pulse {
-  animation: soft-pulse 1.4s ease-in-out infinite;
-}
-
-@utility animate-scan-move {
-  animation: scan-move 1.8s ease-in-out infinite;
-}
-
-@utility animate-sparkle-twinkle {
-  animation: sparkle-twinkle 2.2s ease-in-out infinite;
-}
-
-@utility animate-face-idle-pulse {
-  animation: face-idle-pulse 2.4s ease-in-out infinite;
-}
-
-@utility animate-face-glow {
-  animation: face-glow 2.4s ease-in-out infinite;
 }
 
 @utility animate-panel-in {
   animation: panel-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes aria-float {
-  0%, 100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-8px);
-  }
-}
-
-@utility animate-aria-float {
-  animation: aria-float 3.5s ease-in-out infinite;
-}
-
-@utility text-glow-orange {
-  text-shadow: 0 0 12px rgba(245, 130, 32, 0.65), 0 0 4px rgba(245, 130, 32, 0.35);
-}
-
-@utility text-glow-blue {
-  text-shadow: 0 0 10px rgba(143, 163, 192, 0.55), 0 0 2px rgba(143, 163, 192, 0.25);
-}
-
-@utility shadow-glow-orange {
-  box-shadow: 0 0 26px rgba(245, 130, 32, 0.45), inset 0 0 14px rgba(245, 130, 32, 0.2);
-}
-
 
 /* Echo the arch in the SkillBridge wordmark around the sign-in panel. */
 main.skillbridge-login {
-  background-color: #f5f8fc;
+  background-color: var(--color-ink);
   background-image:
     radial-gradient(ellipse at center, #f8fafc 5%, transparent 64%),
     repeating-radial-gradient(ellipse at 0% 100%, transparent 0 39px, rgb(39 81 127 / 9%) 40px, transparent 42px 64px),

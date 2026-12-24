@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
@@ -273,14 +274,9 @@ export const tenantService = {
 
     // Distinct auto-generated password if left blank (NOT equal to slug)
     const isGeneratedPassword = !(adminPassword && adminPassword.trim().length >= 6);
-    const cleanPrefix = finalCompanyName.replace(/[^a-zA-Z]/g, '').slice(0, 8);
-    const capitalizedPrefix = cleanPrefix
-      ? cleanPrefix.charAt(0).toUpperCase() + cleanPrefix.slice(1).toLowerCase()
-      : 'Admin';
-    const randomDigits = Math.floor(1000 + Math.random() * 9000);
-    const finalPassword = !isGeneratedPassword
-      ? adminPassword.trim()
-      : `SB#${capitalizedPrefix}${randomDigits}!`;
+    const finalPassword = isGeneratedPassword
+      ? crypto.randomBytes(12).toString('base64url')
+      : adminPassword.trim();
 
     // Check if slug / company code already exists in Master DB
     const existingCompany = await masterPrisma.company.findUnique({
@@ -509,7 +505,6 @@ export const tenantService = {
       });
       emailStatus = {
         sent: emailResult.success,
-        previewUrl: emailResult.previewUrl || null,
         error: emailResult.error || null
       };
       console.log(`[Multi-Tenant] Credentials email dispatch status for ${finalEmail}:`, emailStatus);
@@ -1006,16 +1001,12 @@ export const tenantService = {
       if (adminCount === 0) {
         let defaultAdminPassword = process.env.ADMIN_PASSWORD;
         if (!defaultAdminPassword || defaultAdminPassword.trim() === '') {
-          if (process.env.NODE_ENV === 'production') {
-            defaultAdminPassword = crypto.randomBytes(16).toString('hex') + '!Aa1';
-            console.warn('================================================================');
-            console.warn('[SECURITY NOTICE] ADMIN_PASSWORD was not set in .env.');
-            console.warn(`Generated random initial Company Admin password: ${defaultAdminPassword}`);
-            console.warn('Please record this password securely and change it immediately.');
-            console.warn('================================================================');
-          } else {
-            defaultAdminPassword = 'ChangeThisAdminPassword123!';
-          }
+          defaultAdminPassword = crypto.randomBytes(12).toString('base64url');
+          console.warn('================================================================');
+          console.warn('[SECURITY NOTICE] ADMIN_PASSWORD was not set in .env.');
+          console.warn(`Generated random initial Company Admin password: ${defaultAdminPassword}`);
+          console.warn('It works once: you are asked for a new password at the first login.');
+          console.warn('================================================================');
         }
         const defaultAdminEmail = (process.env.ADMIN_EMAIL || 'admin@skillbridge.com').toLowerCase().trim();
         const passwordHash = await bcrypt.hash(defaultAdminPassword, 12);
@@ -1023,7 +1014,7 @@ export const tenantService = {
           data: {
             email: defaultAdminEmail,
             passwordHash,
-            mustChangePassword: process.env.NODE_ENV === 'production'
+            mustChangePassword: true
           }
         }).catch(err => {
           console.warn('[Multi-Tenant] Notice creating default admin:', err.message);

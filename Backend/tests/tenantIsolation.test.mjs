@@ -25,7 +25,8 @@ function companyDb(code) {
   const write = (what) => async () => { writes.push(`${code}:${what}`); return {}; };
   return {
     course: { findUnique: find, update: write('update'), delete: write('delete') },
-    user: { findFirst: async () => null },
+    user: { findFirst: async () => null, findUnique: async ({ where }) => ({ status: where.id === 'acme-blocked' ? 'INACTIVE' : 'ACTIVE' }) },
+    admin: { findUnique: async ({ where }) => (where.id === `${code}-admin` ? { id: where.id } : null) },
     userCourseAssignment: {
       count: async ({ where }) => (ASSIGNED[where.courseId] || []).length,
       findFirst: async ({ where }) => ((ASSIGNED[where.courseId] || []).some((u) => where.userId.in.includes(u)) ? { id: 'a' } : null),
@@ -122,6 +123,10 @@ test('people of the company still open their courses', async () => {
   assert.equal((await call('GET', `/acme-course/slides/1/image?token=${student}`)).status, 200);
   assert.equal((await call('GET', '/acme-course', sign('acme-admin', 'acme', 'ADMIN'))).status, 200);
   assert.equal((await call('GET', '/acme-open', sign('acme-other', 'acme'))).status, 200, 'assigned to nobody: open to the company');
+});
+
+test('a blocked learner is refused although the token is still valid', async () => {
+  assert.equal((await call('GET', '/acme-open', sign('acme-blocked', 'acme'))).status, 401);
 });
 
 test('a learner who is not assigned is refused on every learner route', async () => {

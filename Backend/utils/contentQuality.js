@@ -245,17 +245,10 @@ export function cleanUnsupportedWords(text, fallback = '') {
     // Remove prompt instructions leaked from LLM / vision models
     .replace(/^From this image[,:]?\s*(a trainer should teach about the following:?)?/i, '')
     .replace(/^What a trainer should teach\s*(from this picture|about the following)?:?/i, '')
-    .replace(/^The three images show:?/i, '')
-    .replace(/^The image shows\s*(a workshop area with the following visible elements:?)?/i, '')
+    .replace(/^The image shows\s*(the following(?: visible elements)?:?)?/i, '')
     .replace(/^The image shows\s*[^:\n]+:\s*/i, '')
     .replace(/^This picture illustrates:?/i, '')
     .replace(/^(?:On the left side|On the right side|At the bottom|At the top)[^:\n]*:\s*/i, '')
-    .replace(/^Several large spools of wire[^:]*:\s*/i, 'Cable and Wire Storage: ')
-    .replace(/^A floor marked with[^:]*:\s*/i, 'Forklift Access & Floor Markings: ')
-    .replace(/^A desk or table with[^:]*:\s*/i, 'Workstation & Desk Organization: ')
-    .replace(/^"?THANK YOU"?[^.]*\.?/i, 'Training Review and Conclusion')
-    .replace(/^"?5S IS NO EASY[^"]*"?/i, '5S Commitment and Sustained Discipline')
-    .replace(/Production Scoring Sheet\**/i, 'Workstation 5S Scoring Sheet')
     // Remove slide reference tags and metadata tokens
     .replace(/---+\s*Slide\s*\d+[^-\n]*---*/gi, '')
     .replace(/Slide\s*\d+:\s*/gi, '')

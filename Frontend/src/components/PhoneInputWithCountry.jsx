@@ -101,7 +101,7 @@ export default function PhoneInputWithCountry({
     ? 'bg-ink/60 border-line text-fg focus-within:border-sky'
     : hasTypedLocalDigits && !phoneValidation.valid
       ? 'bg-white border-red-400 text-slate-800 focus-within:border-red-500 focus-within:ring-2 focus-within:ring-red-100'
-      : 'bg-white border-slate-300 text-slate-800 focus-within:border-[#0e2246] focus-within:ring-2 focus-within:ring-blue-100';
+      : 'bg-white border-slate-300 text-slate-800 focus-within:border-navy focus-within:ring-2 focus-within:ring-blue-100';
 
   const btnStyle = darkMode
     ? 'hover:bg-panel border-r border-line text-fg'
@@ -153,7 +153,7 @@ export default function PhoneInputWithCountry({
         />
       </div>
       {hasTypedLocalDigits && !phoneValidation.valid && (
-        <p className="mt-1 text-[11px] font-medium text-red-600">
+        <p className="mt-1 text-xs font-medium text-red-600">
           {phoneValidation.message}
         </p>
       )}
@@ -211,7 +211,7 @@ export default function PhoneInputWithCountry({
                       <span className="text-sm shrink-0">{c.flag}</span>
                       <span className="truncate">{c.name}</span>
                     </span>
-                    <span className="font-mono text-[11px] font-semibold shrink-0 text-blue-600 dark:text-sky">
+                    <span className="font-mono text-xs font-semibold shrink-0 text-blue-600 dark:text-sky">
                       {c.dialCode}
                     </span>
                   </button>

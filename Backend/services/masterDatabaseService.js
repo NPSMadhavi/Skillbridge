@@ -107,16 +107,12 @@ export async function ensureMasterDatabase() {
       const email = (process.env.SUPER_ADMIN_EMAIL || 'superadmin@skillbridge.com').toLowerCase().trim();
       let password = process.env.SUPER_ADMIN_PASSWORD;
       if (!password || password.trim() === '') {
-        if (process.env.NODE_ENV === 'production') {
-          password = crypto.randomBytes(16).toString('hex') + '!Aa1';
-          console.warn('================================================================');
-          console.warn('[SECURITY NOTICE] SUPER_ADMIN_PASSWORD was not set in .env.');
-          console.warn(`Generated random initial Super Admin password: ${password}`);
-          console.warn('Please record this password securely and change it immediately.');
-          console.warn('================================================================');
-        } else {
-          password = 'SuperAdmin123!';
-        }
+        password = crypto.randomBytes(12).toString('base64url');
+        console.warn('================================================================');
+        console.warn('[SECURITY NOTICE] SUPER_ADMIN_PASSWORD was not set in .env.');
+        console.warn(`Generated random initial Super Admin password: ${password}`);
+        console.warn('Please record this password securely.');
+        console.warn('================================================================');
       }
       const hash = await bcrypt.hash(password, 12);
       const id = crypto.randomUUID();
@@ -175,19 +171,20 @@ export async function findSuperAdminByEmail(email, masterPrisma) {
   }
 }
 
-/**
- * Robust SuperAdmin finder by ID.
- */
+/** The Super Admin, or null when there is none. Throws when no master database answers. */
 export async function findSuperAdminById(id, masterPrisma) {
   if (masterPrisma && masterPrisma.superAdmin && typeof masterPrisma.superAdmin.findUnique === 'function') {
     try {
-      const admin = await masterPrisma.superAdmin.findUnique({ where: { id } });
+      const admin = await masterPrisma.superAdmin.findUnique({
+        where: { id },
+        select: { id: true, email: true, name: true, createdAt: true }
+      });
       if (admin) return admin;
     } catch (_) { }
   }
 
   const connection = await getWorkingMasterClient();
-  if (!connection) return null;
+  if (!connection) throw new Error('The master database cannot be reached.');
 
   const { client } = connection;
   try {
@@ -196,8 +193,6 @@ export async function findSuperAdminById(id, masterPrisma) {
       [id]
     );
     return res.rows[0] || null;
-  } catch (err) {
-    return null;
   } finally {
     await client.end().catch(() => { });
   }

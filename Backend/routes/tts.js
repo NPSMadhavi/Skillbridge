@@ -1,8 +1,9 @@
 import express from 'express';
 import microsoftNeuralTts, { VOICE_CONFIG } from '../services/microsoftNeuralTtsService.js';
-import interactiveCourseService from '../services/interactiveCourseService.js';
+import { authenticateToken } from '../middleware/auth.js';
 
 const router = express.Router();
+router.use(authenticateToken); // audio links carry the token as ?token=, like video links
 
 /**
  * GET /api/v1/tts/voices
@@ -39,7 +40,7 @@ router.get('/synthesize', async (req, res) => {
     });
 
     res.setHeader('Content-Type', result.contentType || 'audio/mpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('X-Voice-Used', result.voice);
     res.setHeader('X-Cache', result.fromCache ? 'HIT' : 'MISS');
     if (result.cacheKey) res.setHeader('X-Audio-Key', result.cacheKey);
@@ -75,7 +76,7 @@ router.post('/synthesize', async (req, res) => {
     });
 
     res.setHeader('Content-Type', result.contentType || 'audio/mpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('X-Voice-Used', result.voice);
     res.setHeader('X-Cache', result.fromCache ? 'HIT' : 'MISS');
     if (result.cacheKey) res.setHeader('X-Audio-Key', result.cacheKey);
@@ -104,7 +105,7 @@ router.get('/audio', async (req, res) => {
       language, gender, voice, rate, pitch, sourceChunkId: sourceChunkId || null, version: Number(version) || 1
     });
     res.setHeader('Content-Type', result.contentType || 'audio/mpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('X-Voice-Used', result.voice);
     res.setHeader('X-Cache', result.fromCache ? 'HIT' : 'MISS');
     return res.end(result.buffer);
