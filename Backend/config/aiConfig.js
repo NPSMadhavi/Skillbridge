@@ -136,7 +136,8 @@ function buildConfig() {
         profile: str('VIDEO_AVATAR_PROFILE', 'female_teacher_01'),
       },
       get layout() { return this.avatar.enabled ? this.avatar.layout : 'slides_with_audio'; },
-      jobTimeoutMs: int('VIDEO_JOB_TIMEOUT_MS', 45 * 60 * 1000),
+      // Filming a lesson's clips can take an hour or more; a job that hangs is caught by jobStallMs.
+      jobTimeoutMs: int('VIDEO_JOB_TIMEOUT_MS', 4 * 60 * 60 * 1000),
       // A job whose status has not changed for this long is treated as lost (e.g. engine restarted).
       jobStallMs: int('VIDEO_JOB_STALL_MS', 20 * 60 * 1000),
       // Longest a job may wait in the engine's queue (behind other courses) before it starts.

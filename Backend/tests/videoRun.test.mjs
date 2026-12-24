@@ -87,6 +87,8 @@ test('a finished engine job ends one lesson, not the whole run', async () => {
   const db = fakeDb();
   await service.generateAndSyncLessonVideos({ targetPrisma: db, courseId: 'c1', lessons: lessonsOf(3), languages: ['en', 'hi'] });
   assert.deepEqual(made(db), ['1en', '1hi', '2en', '2hi', '3en', '3hi']);
+  // The other languages show the pictures and clips the base language's job made for that lesson.
+  assert.deepEqual([...jobs.values()].map((j) => j.input.visuals_from), [undefined, undefined, undefined, 'job1', 'job2', 'job3']);
   assert.ok(!db.statuses.includes('COMPLETED'));
   assert.equal(db.curriculum.videoGeneration.status, 'COMPLETED');
 });

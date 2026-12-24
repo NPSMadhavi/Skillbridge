@@ -202,6 +202,7 @@ export async function createVideoJob({
   generateSceneVideos = true,
   scenes = null,
   images = [],
+  visualsFrom = null,
   voiceGender = aiConfig.video.voiceGender,
 } = {}) {
   const hasScenes = Array.isArray(scenes) && scenes.length > 0;
@@ -216,6 +217,8 @@ export async function createVideoJob({
       language: aiConfig.lecture.baseLanguage,
       text: String(text || '').slice(0, aiConfig.video.maxTextChars),
       ...(hasScenes ? { scenes } : {}),
+      // Job that already made this lesson's pictures and clips: other languages show the same ones.
+      ...(hasScenes && visualsFrom ? { visuals_from: visualsFrom } : {}),
       ...(hasScenes && images.length ? { images: images.map(({ id, fileName: file, shows }) => ({ id, file, shows })) } : {}),
     },
     languages: Array.isArray(languages) && languages.length > 0 ? languages : aiConfig.video.languages,
@@ -547,6 +550,8 @@ export async function generateAndSyncLessonVideos({
       lessonsDone: 0,
     });
 
+    // shortcut: kept in memory, so languages made after a restart film the lesson again.
+    const visualsJob = new Map();
     for (const [passIdx, passLangs] of passes.entries()) {
     let passDone = 0;
     for (const lesson of lessons) {
@@ -597,6 +602,7 @@ export async function generateAndSyncLessonVideos({
           text: scenes.map((sc) => sc.narration).join('\n\n'),
           scenes,
           images,
+          visualsFrom: visualsJob.get(lesson.id),
           languages: jobLangs,
           layout,
           voiceGender,
@@ -621,11 +627,16 @@ export async function generateAndSyncLessonVideos({
         });
         if (!latest) { deleteJob(jobId).catch(() => {}); return null; }
         ACTIVE_ENGINE_JOBS.delete(key);
+        if (!visualsJob.has(lesson.id)) visualsJob.set(lesson.id, jobId);
 
         const resultLangs = latest.result?.outputs || {};
         const avatarInfo = latest.result?.avatar;
         if (avatarInfo?.requested && !avatarInfo.used) {
           console.warn(`[VideoGen] ${lessonLabel}: rendered without the avatar (${avatarInfo.note || 'not available'}).`);
+        }
+        const clips = latest.result?.clips;
+        if (clips?.made < clips?.wanted) {
+          console.warn(`[VideoGen] ${lessonLabel}: only ${clips.made} of ${clips.wanted} film clips were made; pictures are shown for the rest.`);
         }
         const photos = latest.result?.photos;
         if (photos?.made < photos?.wanted) {
