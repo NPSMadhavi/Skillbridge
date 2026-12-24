@@ -70,7 +70,7 @@ function buildConfig() {
     // Changing LECTURE_STYLE makes every lesson regenerate its cached lecture once.
     lecture: {
       promptFile: str('TEACHER_LECTURE_PROMPT_FILE', 'prompts/teacher-lecture.md'),
-      // beats-v2: classroom-teacher prompt (hook, teach, watch out, takeaway, check question;
+      // beats-v2: classroom-teacher prompt (hook, teach, watch out, takeaway;
       // short sentences; on-screen bullets in spoken order). Bumping it regenerates lesson beats.
       style: str('LECTURE_STYLE', 'beats-v2'),
       minBeats: Math.max(1, int('LECTURE_MIN_BEATS', 3)),

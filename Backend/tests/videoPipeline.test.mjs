@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { splitLectureSource, allocateBeats, lectureBeatProblems } from '../services/interactiveCourseService.js';
 import { buildLessonSlideSource, lectureCoverage } from '../routes/courses.js';
-import { describeVideoGeneration, publicVideoGeneration, splitCaptionText, srtToVtt } from '../services/videoGenerationService.js';
+import { beatsToScenes, describeVideoGeneration, publicVideoGeneration, splitCaptionText, srtToVtt } from '../services/videoGenerationService.js';
 
 test('splitLectureSource keeps every character and respects the part cap', () => {
   const blocks = Array.from({ length: 12 }, (_, i) => `Slide ${i + 1}: Title\n${'word '.repeat(250 + i * 20)}`);
@@ -21,6 +21,16 @@ test('allocateBeats shares beats by part size within the limits', () => {
   assert.deepEqual(allocateBeats([7000, 5000], 3, 5), [3, 2]);
   assert.deepEqual(allocateBeats([3000, 3000, 3000], 3, 5), [2, 2, 1]);
   assert.deepEqual(allocateBeats([100, 9000], 3, 5), [1, 4]);
+});
+
+test('the voice never says the check question of an older lecture', () => {
+  const said = (spoken_narration, check_question) => beatsToScenes([{ spoken_narration, check_question }])[0].narration;
+  const question = 'When do you wear it?';
+  assert.equal(said(`Why a helmet? It saves you. ${question}`, question), 'Why a helmet? It saves you.');
+  assert.equal(said('Wear it always. So when must you wear it?', question), 'Wear it always.');
+  assert.equal(said('हेलमेट पहनें। कब पहनें?', 'कब?'), 'हेलमेट पहनें।');
+  assert.equal(said('Wear it always.', question), 'Wear it always.');
+  assert.equal(said('Why a helmet? It saves you.', ''), 'Why a helmet? It saves you.');
 });
 
 test('lectureBeatProblems flags thin beats and unspoken bullets', () => {

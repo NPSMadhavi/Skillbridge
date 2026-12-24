@@ -351,20 +351,26 @@ export function getLessonVideoDir(courseId, language, lessonId) {
   return path.join(getCourseVideosDir(courseId), safeSegment(language), 'lessons', safeSegment(lessonId));
 }
 
-const normalizeText = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/**
+ * Lectures written before the videos stopped asking questions end each beat with its
+ * `check_question`: the voice must not say it. The model did not always repeat it word for word.
+ */
+function withoutCheckQuestion(narration, question) {
+  if (!question) return narration;
+  const kept = narration.endsWith(question)
+    ? narration.slice(0, -question.length)
+    : narration.replace(/(?<=[.!?।]["'”’]?\s|[。！？])[^.!?।。！？]*[?？]["'”’]?$/u, '');
+  return kept.trim() || narration;
+}
 
-/** Turn lecture beats into video scenes: the narration ends with the beat's check question. */
+/** Turn lecture beats into video scenes. */
 export function beatsToScenes(beats = []) {
   const { sceneMinSec, sceneMaxSec, sceneDefaultSec } = aiConfig.video;
   return (beats || [])
     .map((b, beatIndex) => ({ b, beatIndex }))
     .filter(({ b }) => String(b?.spoken_narration || '').trim())
     .map(({ b, beatIndex }, i) => {
-      const question = String(b.check_question || '').trim();
-      let narration = String(b.spoken_narration || '').trim();
-      if (question && !normalizeText(narration).endsWith(normalizeText(question))) {
-        narration = `${narration} ${question}`;
-      }
+      const narration = withoutCheckQuestion(String(b.spoken_narration).trim(), String(b.check_question || '').trim());
       const slide = b.slide_content || {};
       return {
         sceneNumber: i + 1,
@@ -372,9 +378,7 @@ export function beatsToScenes(beats = []) {
         headline: String(slide.headline || b.topic_heading || '').trim(),
         bullets: (Array.isArray(slide.bullets) ? slide.bullets : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 4),
         narration,
-        // Shown to admins with the part; beatIndex ties the part back to its beat even
-        // when a beat without narration was skipped.
-        checkQuestion: question,
+        // Ties the part back to its beat even when a beat without narration was skipped.
         beatIndex,
         slideNumber: 1,
         visualType: 'slide',
@@ -650,17 +654,15 @@ export async function generateAndSyncLessonVideos({
             // What the engine's final check measured, and whether the presenter avatar is in it.
             resolution: entry.validation?.resolution || null,
             avatar: Boolean(latest.result?.avatar?.used),
-            // Scene i of the video = beat i of the lesson; the player pauses at its end for the check question.
             // Part i of the video = scene i sent (beats without narration were skipped).
             scenes: (entry.scenes || []).map((sc, i) => {
               const sent = scenes[i] || {};
               return {
                 beatIndex: sent.beatIndex ?? i,
-                // Title and question in the video's language (older engines: the base-language ones).
+                // Title in the video's language (older engines: the base-language one).
                 title: String(sc.title || sent.headline || sent.lessonTitle || '').trim(),
                 start: sc.start_sec,
                 end: sc.end_sec,
-                checkQuestion: String(sc.question || (lang === aiConfig.lecture.baseLanguage ? sent.checkQuestion : '') || '').trim(),
               };
             }),
             isPublished: true,

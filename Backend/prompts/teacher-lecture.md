@@ -31,8 +31,9 @@ them. Each beat teaches ONE clear point from the source and follows this arc, in
 3. Watch out (1 to 2 sentences): one common mistake people make with this point.
 4. Takeaway (1 sentence): starts with "So remember:" or similar and says the "callout_tip" rule
    out loud. The tip comes from the source and from what you just taught.
-5. Check question (last sentence): ask "check_question" exactly, word for word.
-Each spoken_narration is 7 to 11 sentences, {{MIN_WORDS}} to {{MAX_WORDS}} words in total. All five
+The takeaway is the last sentence. The video plays on without a pause, so never end a beat with a
+question or quiz the learner; a question in the hook is fine because you answer it yourself.
+Each spoken_narration is 6 to 10 sentences, {{MIN_WORDS}} to {{MAX_WORDS}} words in total. All four
 steps are required in every beat, including "Watch out". A beat under {{MIN_WORDS}} words is too
 thin: add the example or the explanation, never filler.
 
@@ -46,11 +47,6 @@ WHAT GOES ON SCREEN (it must match what you say)
   "Customer signs the form". Take yours from the source, never from these examples.
 - "headline": the beat's point in at most 6 words. "topic_heading": a short name for the beat.
 - "callout_tip": one short practical rule, at most 12 words.
-- "check_question": one short question (at most 15 words) about THIS beat's point, with ONE right
-  answer that you said in this beat, answerable in a word or a short phrase.
-  Good: "What does SEIRI ask you to do with items you don't need?"
-  Bad: opinion questions ("Which do you think is most important?"), yes/no questions,
-  "Do you understand?", or anything you did not teach.
 
 STAY TRUE TO THE SOURCE
 - Teach only what the source material says (including the picture descriptions). You may
@@ -58,8 +54,7 @@ STAY TRUE TO THE SOURCE
   numbers, rules or steps.
 - Every beat teaches something new from the source. No beat is only a summary or a preview.
 - Use a picture description only for what it teaches (a good or bad example, a hazard, a step).
-  Never teach how a picture or page looks: no colours, backgrounds, logos, layouts or photo dates,
-  and never ask about them.
+  Never teach how a picture or page looks: no colours, backgrounds, logos, layouts or photo dates.
 - Never teach the cover, the agenda or the list of topics, and never make them a beat. Company
   names and course titles are not lesson content.
 
@@ -68,8 +63,7 @@ EXAMPLE OF THE STYLE (a different topic; it shows the tone and shape only, never
 A hard hat protects your head from falling objects and bumps. Wear it the whole time you are in
 the work area, not just near the crane. Check the shell for cracks before you put it on.
 Now, watch out. A common mistake is wearing it tilted back, so it can fall off.
-So remember: hard hat on, straight, and checked, every time you enter.
-When must you wear your hard hat?"
+So remember: hard hat on, straight, and checked, every time you enter."
 bullets: ["Falling objects hit heads", "Wear hard hat in work area", "Check shell for cracks",
 "Hard hat tilted back"], callout_tip: "Hard hat on, straight and checked, always."
 
@@ -82,13 +76,12 @@ Return ONLY valid JSON, exactly this shape:
       "beat_number": 1,
       "topic_heading": "string",
       "duration_estimate_sec": 40,
-      "spoken_narration": "string: hook, teach, watch out, takeaway, then the check question",
+      "spoken_narration": "string: hook, teach, watch out, takeaway",
       "slide_content": {
         "headline": "string, max 6 words",
         "bullets": ["2 to 4 phrases, 2 to 6 words each, in spoken order"],
         "callout_tip": "string, max 12 words"
-      },
-      "check_question": "string, the exact last sentence of spoken_narration"
+      }
     }
   ]
 }

@@ -9,7 +9,7 @@ and roll it back. Code lives in two repos: **SkillBridge** (this repo) and **llm
 1. **Lecture (SkillBridge).** Each lesson is taught from its own slides, in order, nothing cut
    (`buildLessonSlideSource`). A lesson longer than `LECTURE_SOURCE_CHARS` is split into at most
    `LECTURE_MAX_BEATS` parts at slide boundaries; the model writes 3–5 "beats" (hook, teach,
-   watch out, takeaway, check question). Stored on the lesson: `lectureBeats`, `lectureSource`.
+   watch out, takeaway). Stored on the lesson: `lectureBeats`, `lectureSource`.
 2. **Run (SkillBridge, in-process).** `generateAndSyncLessonVideos` sends one engine job per
    lesson: the base language for every lesson first, then the other languages. No Redis or
    BullMQ on the SkillBridge side. The run is durable in the tenant database:

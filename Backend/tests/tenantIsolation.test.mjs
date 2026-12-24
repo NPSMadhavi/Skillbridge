@@ -85,7 +85,7 @@ const LEARNER_ROUTES = [
   ['GET', ''], ['GET', '/file'], ['GET', '/slides/1/image'], ['GET', '/pages/1/image'], ['GET', '/processing-status'],
   ['GET', '/languages'], ['GET', '/videos/status'], ['GET', '/videos/en/lesson.mp4'], ['GET', '/lessons/1/translation'],
   ['GET', '/chunks/1/translation'], ['POST', '/chunks/1/translate'], ['POST', '/pretranslate'], ['POST', '/chat'],
-  ['POST', '/lessons/1/explain'], ['POST', '/lessons/1/quiz'], ['POST', '/lessons/1/check-answer'], ['POST', '/page/1/explain'],
+  ['POST', '/lessons/1/explain'], ['POST', '/lessons/1/quiz'], ['POST', '/page/1/explain'],
 ];
 
 test('no course route answers without a login, even when a company is named', async () => {

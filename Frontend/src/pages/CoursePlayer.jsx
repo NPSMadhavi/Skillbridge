@@ -71,8 +71,8 @@ const lessonBeatsClientCache = new Map();
 const normalizeForCompare = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 /**
- * Live class: turn lesson beats into the spoken sentence list plus, for each sentence, which
- * beat it belongs to, its position in the beat, and whether it is the beat's check question.
+ * Turns lesson beats into the spoken sentence list plus, for each sentence, which beat it
+ * belongs to and its position in the beat. The check question of older lectures is left out.
  */
 function buildBeatLecture(beats) {
   const items = [];
@@ -83,8 +83,7 @@ function buildBeatLecture(beats) {
     if (question && parts.length && normalizeForCompare(parts[parts.length - 1]) === normalizeForCompare(question)) {
       parts.pop();
     }
-    parts.forEach((text, pos) => items.push({ text, beatIdx, pos, count: parts.length, isCheck: false }));
-    if (question) items.push({ text: question, beatIdx, pos: parts.length, count: parts.length, isCheck: true });
+    parts.forEach((text, pos) => items.push({ text, beatIdx, pos, count: parts.length }));
   });
   return items;
 }
@@ -2078,13 +2077,13 @@ const CoursePlayer = ({
   }
 
   // Spoken sentences of the lecture. With lesson beats (live class) each sentence also carries
-  // its beat, its position in the beat, and whether it is the beat's check question.
+  // its beat and its position in the beat.
   const lectureScript = useMemo(() => {
     if (!explanation) return { sentences: [], meta: [] }
     if (Array.isArray(lectureBeats) && lectureBeats.length > 0) {
       const items = buildBeatLecture(lectureBeats)
         .map(item => ({ ...item, text: cleanForSpeech(stripSlidePlaceholders(cleanUnsupportedWords(item.text))) }))
-        .filter(item => item.text && item.text.length > 5 && (item.isCheck || !isNoiseOrHallucination(item.text)))
+        .filter(item => item.text && item.text.length > 5 && !isNoiseOrHallucination(item.text))
       if (items.length > 0) {
         return { sentences: items.map(item => item.text), meta: items }
       }
@@ -2184,7 +2183,7 @@ const CoursePlayer = ({
 
 
   // Switching lessons: nothing of the previous lesson may keep running (ARIA's answer, a pending
-  // "resume the video" after it, a check question already asked, the lecture voice). The old
+  // "resume the video" after it, the lecture voice). The old
   // <video> unmounts by itself (it is keyed by its URL); the ref already points at the new one.
   // Changing the teaching language gets the same teardown (an ARIA answer still streaming in the
   // old language must not be spoken over the new video).

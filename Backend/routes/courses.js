@@ -1020,7 +1020,7 @@ export function lectureCoverage(curriculum, lang = aiConfig.lecture.baseLanguage
     (Array.isArray(lesson?.sourceSlides) ? lesson.sourceSlides : []).map(Number).filter(Number.isFinite).forEach((n) => inLesson.add(n));
     const beats = Array.isArray(lesson?.lectureBeats?.[lang]) ? lesson.lectureBeats[lang] : [];
     const taught = coverageStems(beats.map((b) => [
-      b?.topic_heading, b?.spoken_narration, b?.check_question,
+      b?.topic_heading, b?.spoken_narration,
       b?.slide_content?.headline, b?.slide_content?.callout_tip, ...(b?.slide_content?.bullets || []),
     ].join(' ')).join(' '));
     const slideRows = source.blocks.map((block, i) => {
@@ -2623,45 +2623,6 @@ router.post('/:id/chunks/:chunkId/translate', ...companyCourse, async (req, res)
 });
 
 // 4. Generate AI concept explanation for a specific lesson/chapter using RAG Vector DB with Database Persistence Cache
-// Live class: ARIA checks a student's answer to a beat's check question and replies with short feedback.
-router.post('/:id/lessons/:lessonId/check-answer', ...companyCourse, async (req, res) => {
-  try {
-    const { question, answer, beatIndex, beatNarration, language, aiName } = req.body || {};
-    if (!String(question || '').trim() || !String(answer || '').trim()) {
-      return res.status(400).json({ error: 'question and answer are required.' });
-    }
-    const targetLangInfo = resolveLanguageInfo(language || req.user?.preferredLanguage);
-
-    // Ground the feedback in the beat the server generated, not only in what the browser sent.
-    let lessonTitle = '';
-    let narration = String(beatNarration || '');
-    try {
-      const { course } = await findCompanyCourse(req.params.id, req.prisma);
-      const curr = typeof course?.curriculum === 'string' ? JSON.parse(course.curriculum) : (course?.curriculum || {});
-      const lesson = (curr.lessons || []).find((l) => String(l.id) === String(req.params.lessonId));
-      lessonTitle = lesson?.title || '';
-      // A language that only has a video has no lecture of its own: ground in the base-language one.
-      const beats = lesson?.lectureBeats?.[targetLangInfo.code] || lesson?.lectureBeats?.[aiConfig.lecture.baseLanguage];
-      const stored = Array.isArray(beats) ? beats[Number(beatIndex)] : null;
-      if (stored?.spoken_narration) narration = stored.spoken_narration;
-    } catch (_) { /* the browser-sent narration is still enough to answer */ }
-
-    const result = await interactiveCourseService.evaluateCheckAnswer({
-      question,
-      answer,
-      beatNarration: narration,
-      lessonTitle,
-      language: targetLangInfo.code,
-      aiTutorName: String(aiName || 'ARIA').trim() || 'ARIA',
-      timeoutMs: aiConfig.tutor.timeoutMs
-    });
-    res.json(result);
-  } catch (err) {
-    console.warn('[Check Answer] notice:', err.message);
-    res.status(503).json({ error: 'Could not check the answer right now.' });
-  }
-});
-
 router.post('/:id/lessons/:lessonId/explain', ...companyCourse, (req, res) => explainLessonHandler(req, res));
 
 async function explainLessonHandler(req, res) {

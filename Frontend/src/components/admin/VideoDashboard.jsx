@@ -481,7 +481,6 @@ const VideoDashboard = ({ courseId, onClose }) => {
                               <span className="text-xs font-semibold text-fg">{i + 1}. {sc.title || `Part ${i + 1}`}</span>
                               <span className="shrink-0 font-mono text-xs text-muted">{fmtClock(sc.start)}–{fmtClock(sc.end)}</span>
                             </div>
-                            {sc.checkQuestion && <p className="mt-0.5 text-xs text-muted">Check: {sc.checkQuestion}</p>}
                           </button>
                         </li>
                       ))}

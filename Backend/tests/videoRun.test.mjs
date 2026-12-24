@@ -79,7 +79,7 @@ function fakeDb(curriculum = {}) {
   };
   return db;
 }
-const beat = { topic_heading: 'T', spoken_narration: 'Wear your helmet on site at all times.', slide_content: { headline: 'H', bullets: ['Helmet'] }, check_question: 'When?' };
+const beat = { topic_heading: 'T', spoken_narration: 'Wear your helmet on site at all times.', slide_content: { headline: 'H', bullets: ['Helmet'] } };
 const lessonsOf = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, number: i + 1, title: `Lesson ${i + 1}`, getBeats: async () => [beat] }));
 const made = (db) => db.curriculum.videoGeneration.outputs.map((o) => `${o.lessonId}${o.languageCode}`).sort();
 
