@@ -15,3 +15,9 @@
   RewriteRule ^ index.html [L]
 </IfModule>
 
+# After an update browsers must ask for the new page; the files it loads have a new name each build
+<IfModule mod_headers.c>
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
