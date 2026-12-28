@@ -26,9 +26,9 @@ function courseDir(courseId) {
   return path.join(process.cwd(), 'uploads', 'courses', path.basename(String(courseId)));
 }
 
-function toImage(buffer, ext, slide = null, slideText = '') {
+function toImage(buffer, ext, slide = null) {
   const id = crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 12);
-  return { id, buffer, mimetype: MIME[ext], fileName: `${id}.${ext}`, slide, slideText };
+  return { id, buffer, mimetype: MIME[ext], fileName: `${id}.${ext}`, slide };
 }
 
 const usable = (buffer) => buffer.length >= aiConfig.vision.minImageBytes && buffer.length <= aiConfig.video.imageMaxBytes;
@@ -37,17 +37,12 @@ const usable = (buffer) => buffer.length >= aiConfig.vision.minImageBytes && buf
 export function pptxImages(buffer) {
   const zip = new AdmZip(buffer);
   const slidesOf = new Map();
-  const textOf = new Map();
   for (const entry of zip.getEntries()) {
     const rels = /^ppt\/slides\/_rels\/slide(\d+)\.xml\.rels$/.exec(entry.entryName);
-    const slide = /^ppt\/slides\/slide(\d+)\.xml$/.exec(entry.entryName);
     if (rels) {
       for (const [, media] of entry.getData().toString('utf-8').matchAll(/Target="\.\.\/media\/([^"]+)"/g)) {
         slidesOf.set(media, [...new Set([...(slidesOf.get(media) || []), Number(rels[1])])]);
       }
-    } else if (slide) {
-      const runs = [...entry.getData().toString('utf-8').matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]);
-      textOf.set(Number(slide[1]), runs.join(' ').replace(/\s+/g, ' ').trim().slice(0, 300));
     }
   }
   const images = [];
@@ -57,7 +52,7 @@ export function pptxImages(buffer) {
     if (!MIME[ext] || !entry || slides.length >= REPEATED_ON_SLIDES) continue;
     const data = entry.getData();
     if (!usable(data)) continue;
-    for (const slide of slides) images.push(toImage(data, ext, slide, textOf.get(slide)));
+    for (const slide of slides) images.push(toImage(data, ext, slide));
   }
   return images.sort((a, b) => a.slide - b.slide);
 }
@@ -135,9 +130,9 @@ export async function getLessonImages({ courseId, lesson, beats = [] }) {
       id: img.id,
       fileName: img.fileName,
       buffer: img.buffer,
-      shows: notes[img.id]?.shows || (img.slideText ? `Picture on the slide that says: ${img.slideText}` : ''),
+      shows: notes[img.id]?.shows,
     }))
-    .filter((img) => img.shows)
+    .filter((img) => img.shows) // not described yet: nobody knows which idea it fits
     .map((img) => ({ img, shared: [...words(img.shows)].filter((w) => lessonWords.has(w)).length }))
     .filter(({ shared }) => bySlide || shared >= 2)
     .sort((a, b) => b.shared - a.shared)

@@ -15,11 +15,9 @@ test('pictures keep their slide; logos, icons and unsupported formats are left o
   zip.addFile('ppt/slides/_rels/slide1.xml.rels', rels('logo.png', 'icon.png', 'old.wmf'));
   zip.addFile('ppt/slides/_rels/slide2.xml.rels', rels('logo.png', 'harness.png'));
   zip.addFile('ppt/slides/_rels/slide3.xml.rels', rels('logo.png'));
-  zip.addFile('ppt/slides/slide2.xml', Buffer.from('<a:t>Wear your</a:t><a:t>harness</a:t>'));
   const images = pptxImages(zip.toBuffer());
   assert.equal(images.length, 1);
   assert.equal(images[0].slide, 2);
-  assert.equal(images[0].slideText, 'Wear your harness');
   const sent = new AdmZip(zipImages(images)).getEntries().map((e) => e.entryName);
   assert.deepEqual(sent, [images[0].fileName]);
 });
