@@ -697,14 +697,14 @@ export const api = {
     return res.json();
   },
 
-  studentFaceLogin: async (faceIdData, finNumber, companyCode = 'default') => {
+  studentFaceLogin: async (faceIdData, companyCode = 'default') => {
     const res = await fetch(`${API_BASE_URL}/auth/face-login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-tenant-id': companyCode
       },
-      body: JSON.stringify({ faceIdData, finNumber, companyCode }),
+      body: JSON.stringify({ faceIdData, companyCode }),
     });
     if (!res.ok) {
       const err = await res.json();

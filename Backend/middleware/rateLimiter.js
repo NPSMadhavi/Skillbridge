@@ -6,8 +6,8 @@ const limitFromEnv = (name, fallback) => {
   const value = Number(process.env[name]);
   return Number.isInteger(value) && value > 0 ? value : fallback;
 };
-// Password login sends an email, face login a FIN number.
-const loginName = (req) => String(req.body?.email || req.body?.finNumber || '').trim().toLowerCase();
+// Face login names nobody, so only the per-IP limit applies to it.
+const loginName = (req) => String(req.body?.email || '').trim().toLowerCase();
 
 // Login routes. Only failed attempts count: a whole class can share one office IP address.
 const authFailures = {

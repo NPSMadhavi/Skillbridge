@@ -23,7 +23,8 @@ let progress; let assignedTo; let assignments; let writes = 0;
 const db = {
   course: { findUnique: async ({ where }) => (where.id === 'c1' ? structuredClone(course) : null) },
   user: {
-    findUnique: async ({ where }) => ((where.id || where.finNumber) === (where.id ? user.id : user.finNumber) ? { ...user } : where.id === 'u2' ? { status: 'ACTIVE' } : null),
+    findUnique: async ({ where }) => (where.id === user.id ? { ...user } : where.id === 'u2' ? { status: 'ACTIVE' } : null),
+    findMany: async () => [{ id: user.id, faceEmbedding: user.faceEmbedding }],
     findFirst: async () => null,
   },
   admin: { findUnique: async () => null },
@@ -109,18 +110,33 @@ test('videos and subtitles only open for learners of the course', async () => {
   assert.deepEqual(await statuses(), [403, 404, 404]);
 });
 
-test('face login compares with the person of the FIN number only', async () => {
-  const compared = [];
-  let result = { matched: true, id: 'u1' };
-  python.verifyFace = async (_frames, candidates) => { compared.push(candidates.map((c) => c.id)); return result; };
-  const login = async (finNumber) => call('POST', '/auth/face-login', { faceIdData: ['x'], finNumber }, null);
-  assert.equal((await login(undefined)).status, 400);
-  assert.equal((await login('G0000000X')).status, 401);
-  assert.deepEqual(compared, [], 'no face is compared without the right number');
-  assert.equal((await login('g1234567x')).status, 200);
-  assert.deepEqual(compared, [['u1']]);
-  result = { matched: false };
-  assert.equal((await login('G1234567X')).status, 401);
+test('face login needs only the face, and finds the person in their own company first', async (t) => {
+  const { tenantService } = await import('../services/tenantService.js');
+  const other = { ...user, id: 'u9', email: 'u9@beta.com', faceEmbedding: 'FACE-9' };
+  const beta = { user: { findMany: async () => [other], findUnique: async ({ where }) => (where.id === 'u9' ? other : null) } };
+  t.mock.method(tenantService, 'getTenantClient', async (code) => {
+    if (code === 'down') throw new Error('database is unreachable');
+    return code === 'beta' ? beta : db;
+  });
+  t.mock.method(masterPrisma.company, 'findMany', async () => [{ code: 'down' }, { code: 'beta' }]);
+  let seen; let calls;
+  t.mock.method(python, 'verifyFace', async (_frames, candidates) => {
+    calls += 1;
+    const match = candidates.find((c) => c.faceEmbedding === seen);
+    return match ? { matched: true, id: match.id } : { matched: false, noFaceDetected: seen === 'NONE' };
+  });
+  const login = async (face) => {
+    seen = face; calls = 0;
+    const { status, json } = await call('POST', '/auth/face-login', { faceIdData: ['x'] }, null);
+    return [status, json.user?.id, calls];
+  };
+  assert.deepEqual(await login('FACE-1'), [200, 'u1', 1]);
+  assert.deepEqual(await login('FACE-9'), [200, 'u9', 2], 'a person of another company');
+  assert.deepEqual(await login('STRANGER'), [401, undefined, 2]);
+  assert.deepEqual(await login('NONE'), [422, undefined, 1]);
+  other.status = 'INACTIVE';
+  assert.deepEqual(await login('FACE-9'), [403, undefined, 2]);
+  assert.equal((await call('POST', '/auth/face-login', {}, null)).status, 400);
 });
 
 test('a course is only finished by watching the lessons and passing the chapter quizzes', async () => {

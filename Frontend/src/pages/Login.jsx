@@ -65,7 +65,6 @@ const Login = ({ onSuccess }) => {
   const [mode, setMode] = useState('password')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [finNumber, setFinNumber] = useState('')
   const [companyCode, setCompanyCode] = useState(
     () => localStorage.getItem('skillbridge_tenant') || 'default'
   )
@@ -197,10 +196,6 @@ const Login = ({ onSuccess }) => {
 
   const runFaceId = async () => {
     if (faceState === 'scanning' || faceState === 'success') return
-    if (!finNumber.trim()) {
-      setMessage({ type: 'error', text: 'Enter your FIN number first.' })
-      return
-    }
 
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -292,10 +287,9 @@ const Login = ({ onSuccess }) => {
       }
 
       setScanProgress(92)
-      setFaceCopy('Checking your face and FIN number…')
 
       const cleanCode = (companyCode || localStorage.getItem('skillbridge_tenant') || 'default').trim().toLowerCase()
-      const res = await api.studentFaceLogin(frames, finNumber.trim(), cleanCode)
+      const res = await api.studentFaceLogin(frames, cleanCode)
 
       const effectiveTenant = res.tenantCode || res.tenant?.code || res.user?.tenantCode || cleanCode
       const userPayload = JSON.stringify({
@@ -456,23 +450,6 @@ const Login = ({ onSuccess }) => {
                 }`}
             >
               <div className="flex flex-col items-center pt-0.5">
-                <label className="relative mb-5 block w-full">
-                  <span className="pointer-events-none absolute top-1/2 left-[16px] -translate-y-1/2 text-slate-400">
-                    <LockIcon />
-                  </span>
-                  <input
-                    type="text"
-                    name="finNumber"
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    placeholder="FIN number"
-                    aria-label="FIN number"
-                    value={finNumber}
-                    disabled={faceState === 'scanning' || faceState === 'success'}
-                    onChange={(e) => setFinNumber(e.target.value)}
-                    className={inputClass}
-                  />
-                </label>
                 {faceState === 'success' ? (
                   <div className="flex h-[128px] w-[128px] items-center justify-center rounded-full border-2 border-emerald-500 bg-emerald-500/10 shadow-[0_8px_30px_rgba(16,185,129,0.12)] animate-bracket-breathe">
                     <div className="grid h-14 w-14 place-items-center rounded-full border-[2.5px] border-emerald-500 text-ok">
@@ -551,7 +528,7 @@ const Login = ({ onSuccess }) => {
 
                 <div className="mt-4 w-full rounded-[16px] border border-[#fde3c8] bg-[#fffaf5] px-4 py-3.5 text-center">
                   <p className="text-[12.5px] leading-relaxed text-slate-600">
-                    Enter your FIN number, then tap the circle. Center your face in good lighting and hold still for a moment.
+                    Tap the circle. Center your face in good lighting and hold still for a moment.
                   </p>
                 </div>
 

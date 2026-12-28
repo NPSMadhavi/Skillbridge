@@ -7,24 +7,58 @@ import { tenantService } from '../services/tenantService.js';
 import { JWT_SECRET } from '../config/jwtConfig.js';
 import { publicErrorMessage } from '../utils/publicError.js';
 
+const otherCompanyCodes = async (tenantCode) => {
+  const companies = await masterPrisma.company.findMany({
+    where: { status: 'ACTIVE' },
+    select: { code: true }
+  }).catch(() => []);
+  return companies.map(({ code }) => code).filter((code) => code && code !== tenantCode);
+};
+
 /** The learner in the current company, otherwise in the first other active company that has them. */
 async function findLearner(req, where) {
   const tenantCode = req.tenantCode || 'default';
   const user = await (req.prisma || prisma).user.findUnique({ where });
   if (user) return { user, tenantCode };
 
-  const companies = await masterPrisma.company.findMany({
-    where: { status: 'ACTIVE' },
-    select: { code: true }
-  }).catch(() => []);
-  for (const { code } of companies) {
-    if (!code || code === tenantCode) continue;
+  for (const code of await otherCompanyCodes(tenantCode)) {
     try {
       const found = await (await tenantService.getTenantClient(code)).user.findUnique({ where });
       if (found) return { user: found, tenantCode: code };
     } catch (_) { /* this company's database is unreachable: try the next one */ }
   }
   return { user: null, tenantCode };
+}
+
+const enrolledFaces = async (client, tenantCode) => {
+  const users = await client.user.findMany({
+    where: { status: 'ACTIVE', faceEmbedding: { not: null } },
+    select: { id: true, faceEmbedding: true }
+  });
+  return users.map((user) => ({ ...user, client, tenantCode }));
+};
+
+/** The person whose enrolled face matches: the current company first, then every other active one. */
+async function findLearnerByFace(req, faceIdData) {
+  const tenantCode = req.tenantCode || 'default';
+  const compare = async (faces) => {
+    // Numbered, so the match also tells which company's database the person is in.
+    const result = await pythonService.verifyFace(
+      faceIdData,
+      faces.map(({ faceEmbedding }, index) => ({ id: String(index), faceEmbedding }))
+    );
+    return { result, face: result.matched ? faces[Number(result.id)] : null };
+  };
+
+  const own = await compare(await enrolledFaces(req.prisma || prisma, tenantCode));
+  if (own.face || own.result.isAuthError || own.result.serviceUnavailable || own.result.noFaceDetected) return own;
+
+  const others = await Promise.all((await otherCompanyCodes(tenantCode)).map(async (code) => {
+    try {
+      return await enrolledFaces(await tenantService.getTenantClient(code), code);
+    } catch (_) { return []; } // this company's database is unreachable: go on without it
+  }));
+  return compare(others.flat());
 }
 
 export const passwordLogin = async (req, res) => {
@@ -84,24 +118,15 @@ export const passwordLogin = async (req, res) => {
 
 export const faceLogin = async (req, res) => {
   const { faceIdData } = req.body;
-  const finNumber = String(req.body.finNumber || '').trim().toUpperCase();
 
   if (!faceIdData) {
     return res.status(400).json({ error: 'Face ID image data is required.' });
   }
-  if (!finNumber) {
-    return res.status(400).json({ error: 'Your FIN number is required with Face ID.' });
-  }
 
   try {
-    // A photo of someone's face is easy to get, so the face alone is never enough: the FIN number
-    // names the person and the face is compared with that one person only.
-    const { user, tenantCode: effectiveTenantCode } = await findLearner(req, { finNumber });
-    const result = user?.faceEmbedding
-      ? await pythonService.verifyFace(faceIdData, [{ id: user.id, faceEmbedding: user.faceEmbedding }])
-      : { matched: false };
+    const { result, face } = await findLearnerByFace(req, faceIdData);
 
-    if (!result.matched || String(result.user_id || result.id) !== user.id) {
+    if (!face) {
       if (result.isAuthError) {
         return res.status(503).json({
           error: 'Biometric authentication service configuration error. Please sign in with email and password.'
@@ -117,14 +142,15 @@ export const faceLogin = async (req, res) => {
           error: 'No face detected in camera capture. Please face the camera directly in a well-lit room and try again.'
         });
       }
-      console.warn(`[FaceLogin] Verification rejected. Confidence: ${result.confidence || 0} (tenant: ${effectiveTenantCode})`);
-      // The same answer for an unknown FIN number, no enrolled face and a wrong face.
+      console.warn(`[FaceLogin] Verification rejected. Confidence: ${result.confidence || 0} (tenant: ${req.tenantCode || 'default'})`);
       return res.status(401).json({
-        error: 'Your face and FIN number did not match. Check the number and the light, or sign in with your password.'
+        error: 'Your face was not recognized. Check the light and try again, or sign in with your password.'
       });
     }
 
-    if (user.status !== 'ACTIVE') {
+    const { client, tenantCode: effectiveTenantCode } = face;
+    const user = await client.user.findUnique({ where: { id: face.id } });
+    if (user?.status !== 'ACTIVE') {
       return res.status(403).json({ error: 'Your account has been deactivated. Contact admin.' });
     }
 

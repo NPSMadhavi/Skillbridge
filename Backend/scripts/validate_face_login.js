@@ -172,11 +172,12 @@ async function runFaceValidationTests() {
     let loginResponseBody = null;
 
     const mockReq = {
-      body: { faceIdData: sampleFaceBase64, finNumber: mockUser.finNumber },
+      body: { faceIdData: sampleFaceBase64 },
       tenantCode: 'tenant_alpha',
       prisma: {
         user: {
-          findUnique: async ({ where }) => (where.finNumber === mockUser.finNumber ? mockUser : null)
+          findMany: async () => [{ id: mockUser.id, faceEmbedding: mockUser.faceEmbedding }],
+          findUnique: async ({ where }) => (where.id === mockUser.id ? mockUser : null)
         }
       }
     };
