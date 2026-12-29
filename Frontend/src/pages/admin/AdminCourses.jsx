@@ -879,11 +879,11 @@ const AdminCourses = () => {
                             ? 'bg-emerald-500/15 text-ok border border-emerald-500/30'
                             : videoStatus?.status === 'FAILED'
                             ? 'bg-danger/15 text-danger border border-danger/30'
-                            : (videoStatus?.status === 'QUEUED' || videoStatus?.status === 'PROCESSING')
+                            : videoStatus?.active
                             ? 'bg-sky/15 text-sky border border-sky/30'
                             : 'bg-panel text-muted border border-line'
                         }`}>
-                          {VIDEO_STATUS_LABELS[videoStatus?.status || 'NOT_STARTED'] || videoStatus.status}
+                          {VIDEO_STATUS_LABELS[videoStatus?.status || 'NOT_STARTED'] || VIDEO_STATUS_LABELS.PROCESSING}
                         </span>
                       </div>
 

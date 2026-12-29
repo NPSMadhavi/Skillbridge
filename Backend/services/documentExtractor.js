@@ -12,7 +12,8 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import aiService from './aiService.js';
-import { enrichDocumentVisuals, extractEmbeddedRasterImages, analyzeImageWithVision, ocrFallback } from './visualTextService.js';
+import { readPpt } from './pptReader.js';
+import { enrichDocumentVisuals, analyzeImageWithVision, ocrFallback } from './visualTextService.js';
 import aiConfig, { openAiReady } from '../config/aiConfig.js';
 import { isGarbageTitle, isBinaryNoiseText, isPlaceholderTitle, firstUsefulTitleLine, stripSlidePlaceholders } from '../utils/contentQuality.js';
 
@@ -474,6 +475,12 @@ const xmlParser = new XMLParser({
  * Extracts slide order, slide numbers, slide titles, headings, bullet hierarchies,
  * body paragraphs, tables, group shapes, and presenter speaker notes.
  */
+/** On a slide with a real photo, only the photos: its logos and icons are left out. Largest first. */
+function teachingPhotos(images) {
+  const sorted = [...images].sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+  return (sorted[0]?.sizeBytes || 0) >= 60000 ? sorted.filter((img) => (img.sizeBytes || 0) >= 50000) : sorted;
+}
+
 function extractPptx(buffer) {
   const zip = new AdmZip(buffer);
   const zipEntries = zip.getEntries();
@@ -878,16 +885,6 @@ function extractPptx(buffer) {
       if (tables.length > 0) {
         slideText += '\n' + tables.join('\n\n') + '\n';
       }
-      if (slideImages.length > 1) {
-        slideImages.sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
-        const largest = slideImages[0];
-        if ((largest.sizeBytes || 0) >= 60000) {
-          const photos = slideImages.filter(img => (img.sizeBytes || 0) >= 50000);
-          slideImages.length = 0;
-          slideImages.push(...photos);
-        }
-      }
-
       // Do not append visual content descriptions into readable slideText to prevent speech pollution
       if (speakerNotes) {
         slideText += `\n[Speaker Notes for Slide ${slideIndex}]:\n${speakerNotes}\n`;
@@ -900,7 +897,7 @@ function extractPptx(buffer) {
         bulletPoints,
         paragraphs,
         tables,
-        images: slideImages,
+        images: teachingPhotos(slideImages),
         speakerNotes: speakerNotes.trim(),
         fullText: slideText.trim()
       });
@@ -991,112 +988,44 @@ function alignSlidesToRendered(slides, renderedSlides) {
   return { slides: rebuilt, rebuilt: true };
 }
 
-/**
- * Binary PPT extractor fallback (reads ASCII/UTF-16 text streams from legacy .ppt files)
- */
-function extractPptBinary(buffer) {
-  const rawStr = buffer.toString('binary');
-  const slides = [];
-  const textMatches = [];
-
-  // Scan for UTF-16LE text blocks and ASCII text runs
-  const utf16Regex = /(?:[\x20-\x7E]\x00){4,}/g;
-  let match;
-  while ((match = utf16Regex.exec(rawStr)) !== null) {
-    const decoded = Buffer.from(match[0], 'binary').toString('utf16le').trim();
-    if (decoded.length >= 6 && !isBinaryNoiseText(decoded) && !isPlaceholderTitle(decoded)) {
-      const clean = stripSlidePlaceholders(decoded);
-      if (clean.length >= 6 && !isBinaryNoiseText(clean) && !textMatches.includes(clean)) {
-        textMatches.push(clean);
-      }
+/** Old binary PowerPoint (.ppt), in the same shape as extractPptx. */
+function extractPpt(buffer) {
+  const slides = readPpt(buffer).map(({ number, title: ownTitle, body, other, notes, pictures }) => {
+    const paragraphs = [...other];
+    const bulletPoints = body.map((line) => `- ${line}`);
+    let title = ownTitle;
+    if (!title && body[0]?.length < 80) {
+      title = body[0];
+      bulletPoints.shift();
+    } else if (!title && paragraphs[0]?.length < 80) {
+      title = paragraphs.shift();
     }
-  }
-
-  // Also collect ASCII strings
-  const asciiRegex = /[\x20-\x7E\t\r\n]{8,}/g;
-  while ((match = asciiRegex.exec(rawStr)) !== null) {
-    const clean = match[0].replace(/\0/g, '').trim();
-    if (clean.length >= 8 && !isBinaryNoiseText(clean) && !isPlaceholderTitle(clean)) {
-      const cleanAscii = stripSlidePlaceholders(clean);
-      if (cleanAscii.length >= 8 && !isBinaryNoiseText(cleanAscii) && !textMatches.includes(cleanAscii)) {
-        textMatches.push(cleanAscii);
-      }
-    }
-  }
-
-  // Segment into approximate slides. Cap hard so OLE noise cannot become 200+ lessons.
-  const MAX_HINT_SLIDES = 80;
-  let currentSlideNum = 1;
-  let currentTexts = [];
-
-  for (const t of textMatches) {
-    if (currentSlideNum > MAX_HINT_SLIDES) break;
-    currentTexts.push(t);
-    if (currentTexts.join(' ').length > 800) {
-      const cleanLines = currentTexts.map(stripSlidePlaceholders).filter(line => line && line.length >= 4 && !isBinaryNoiseText(line));
-      const rawTitle = cleanLines.find(line => !isGarbageTitle(line) && !isPlaceholderTitle(line)) || `Slide ${currentSlideNum}`;
-      const slideTitle = isGarbageTitle(rawTitle) || isPlaceholderTitle(rawTitle) ? `Slide ${currentSlideNum}` : rawTitle.slice(0, 80);
-      slides.push({
-        slideNumber: currentSlideNum,
-        title: slideTitle,
-        headings: [],
-        bulletPoints: cleanLines.slice(1, 8).map(b => `- ${b}`),
-        paragraphs: cleanLines.slice(0, 8),
-        tables: [],
-        speakerNotes: '',
-        fullText: `--- Slide ${currentSlideNum}: ${slideTitle} ---\n` + cleanLines.slice(0, 8).join('\n')
-      });
-      currentSlideNum++;
-      currentTexts = [];
-    }
-  }
-
-  if (currentTexts.length > 0 && currentSlideNum <= MAX_HINT_SLIDES) {
-    const cleanLines = currentTexts.map(stripSlidePlaceholders).filter(line => line && line.length >= 4 && !isBinaryNoiseText(line));
-    const rawTitle = cleanLines.find(line => !isGarbageTitle(line) && !isPlaceholderTitle(line)) || `Slide ${currentSlideNum}`;
-    const slideTitle = isGarbageTitle(rawTitle) || isPlaceholderTitle(rawTitle) ? `Slide ${currentSlideNum}` : rawTitle.slice(0, 80);
-    slides.push({
-      slideNumber: currentSlideNum,
-      title: slideTitle,
-      headings: [],
-      bulletPoints: cleanLines.slice(1, 8).map(b => `- ${b}`),
-      paragraphs: cleanLines.slice(0, 8),
-      tables: [],
-      speakerNotes: '',
-      fullText: `--- Slide ${currentSlideNum}: ${slideTitle} ---\n` + cleanLines.slice(0, 8).join('\n')
-    });
-  }
-
-  const embeddedImages = extractEmbeddedRasterImages(buffer);
-  if (embeddedImages.length > 0 && slides.length === 0) {
-    const imageCap = Math.min(embeddedImages.length, 80);
-    for (let i = 0; i < imageCap; i++) {
-      const img = embeddedImages[i];
-      img.slideNumber = i + 1;
-      img.slideTitle = `Slide ${i + 1}`;
-      slides.push({
-        slideNumber: i + 1,
-        title: `Slide ${i + 1}`,
-        headings: [],
-        bulletPoints: [],
-        paragraphs: [],
-        tables: [],
-        images: [img],
-        speakerNotes: '',
-        fullText: `--- Slide ${i + 1}: Visual training slide ---`
-      });
-    }
-  } else if (embeddedImages.length > 0) {
-    for (let i = 0; i < Math.min(embeddedImages.length, slides.length); i++) {
-      const target = slides[i];
-      target.images = target.images || [];
-      embeddedImages[i].slideNumber = target.slideNumber;
-      target.images.push(embeddedImages[i]);
-    }
-  }
-
-  const fullText = slides.map(s => s.fullText).join('\n\n');
-  return { slides, fullText, images: slides.flatMap(s => s.images || []) };
+    title ||= `Slide ${number}`;
+    const images = teachingPhotos(pictures.map(({ number: picture, ext, buffer: data }, i) => {
+      const mimetype = ext === 'png' ? 'image/png' : 'image/jpeg';
+      return {
+        id: `img_s${number}_${i + 1}`,
+        fileName: `picture${picture}.${ext}`,
+        mediaPath: `ppt/picture${picture}`,
+        mimetype,
+        buffer: data,
+        dataUrl: `data:${mimetype};base64,${data.toString('base64')}`,
+        name: `Slide ${number} Visual`,
+        descr: '',
+        slideNumber: number,
+        slideTitle: title,
+        sizeBytes: data.length,
+      };
+    }));
+    const fullText = [
+      `--- Slide ${number}: ${title} ---`,
+      ...bulletPoints,
+      ...paragraphs,
+      ...(notes ? [`\n[Speaker Notes for Slide ${number}]:\n${notes}`] : []),
+    ].join('\n');
+    return { slideNumber: number, title, headings: [], bulletPoints, paragraphs, tables: [], images, speakerNotes: notes, fullText };
+  });
+  return { slides, fullText: slides.map((s) => s.fullText).join('\n\n'), images: slides.flatMap((s) => s.images) };
 }
 
 /**
@@ -1334,22 +1263,16 @@ export async function extractDocument(file) {
 
   console.log(`[Doc Extractor] Extracting document "${originalname}" (Type: ${ext || mimetype}, Size: ${(buffer.length / 1024).toFixed(1)} KB)...`);
 
-  // 1. PPTX Extraction
-  if (ext === 'pptx' || mimetype.includes('presentationml')) {
-    fileType = 'pptx';
-    try {
-      const pptxRes = extractPptx(buffer);
-      slides = pptxRes.slides;
-      text = pptxRes.fullText;
-      images = pptxRes.images || [];
-      console.log(`[Doc Extractor] PPTX extracted: ${slides.length} slides, ${images.length} visuals/images, ${text.length} characters.`);
-    } catch (pptxErr) {
-      console.warn('[Doc Extractor] PPTX zip extraction failed, attempting fallback:', pptxErr.message);
-      const binRes = extractPptBinary(buffer);
-      slides = binRes.slides;
-      text = binRes.fullText;
-      images = binRes.images || [];
-    }
+  // 1. PowerPoint
+  if (['pptx', 'ppt'].includes(ext) || mimetype.includes('presentationml') || mimetype.includes('ms-powerpoint')) {
+    fileType = ext === 'ppt' ? 'ppt' : 'pptx';
+    // By content, not by name: files are sometimes renamed from one format to the other.
+    const isZip = buffer.subarray(0, 2).toString('latin1') === 'PK';
+    const presentation = isZip ? extractPptx(buffer) : extractPpt(buffer);
+    slides = presentation.slides;
+    text = presentation.fullText;
+    images = presentation.images;
+    console.log(`[Doc Extractor] ${fileType.toUpperCase()} extracted: ${slides.length} slides, ${images.length} visuals/images, ${text.length} characters.`);
 
     // Render exact high-resolution slide presentation images (PowerPoint COM)
     try {
@@ -1365,30 +1288,7 @@ export async function extractDocument(file) {
       console.warn('[Doc Extractor] Notice rendering slide images:', rErr.message);
     }
   }
-  // 2. Legacy PPT Extraction
-  else if (ext === 'ppt' || mimetype.includes('ms-powerpoint')) {
-    fileType = 'ppt';
-    const pptRes = extractPptBinary(buffer);
-    slides = pptRes.slides;
-    text = pptRes.fullText;
-    images = pptRes.images || [];
-    console.log(`[Doc Extractor] PPT extracted: ${slides.length} slides, ${images.length} visuals/images, ${text.length} characters.`);
-
-    // Render exact high-resolution slide presentation images (PowerPoint COM)
-    try {
-      const renderedSlides = await renderPptSlidesToImages(buffer, originalname);
-      if (renderedSlides.length > 0) {
-        console.log(`[Doc Extractor] Rendered ${renderedSlides.length} exact PowerPoint presentation slide images.`);
-        const aligned = alignSlidesToRendered(slides, renderedSlides);
-        slides = aligned.slides;
-        text = slides.map(s => s.fullText).join('\n\n');
-        images = [...renderedSlides, ...(images || []).filter(img => !String(img.id || '').startsWith('full_slide_'))];
-      }
-    } catch (rErr) {
-      console.warn('[Doc Extractor] Notice rendering slide images:', rErr.message);
-    }
-  }
-  // 3. PDF Extraction — collect real per-page text. Try newer pdf.js first;
+  // 2. PDF Extraction — collect real per-page text. Try newer pdf.js first;
   // v1.10.100 rejects many modern Word/Chrome PDFs with "bad XRef entry".
   else if (ext === 'pdf' || mimetype === 'application/pdf') {
     fileType = 'pdf';
@@ -1729,7 +1629,7 @@ export async function extractDocument(file) {
 export default {
   extractDocument,
   extractPptx,
-  extractPptBinary,
+  extractPpt,
   renderPptSlidesToImages,
   renderPdfPagesToImages
 };

@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import aiConfig from '../config/aiConfig.js';
+import { readPpt } from './pptReader.js';
 import { analyzeImageWithVision, extractEmbeddedRasterImages } from './visualTextService.js';
 
 /**
@@ -57,12 +58,21 @@ export function pptxImages(buffer) {
   return images.sort((a, b) => a.slide - b.slide);
 }
 
+/** Pictures of an old .ppt with the slide they are on. */
+function pptImages(buffer) {
+  const placed = readPpt(buffer).flatMap((slide) => slide.pictures.map((picture) => ({ ...picture, slide: slide.number })));
+  return placed
+    .filter((p) => usable(p.buffer) && placed.filter((q) => q.number === p.number).length < REPEATED_ON_SLIDES)
+    .map((p) => toImage(p.buffer, p.ext, p.slide));
+}
+
 function readCourseImages(dir) {
-  const file = fs.readdirSync(dir).find((f) => /\.(pptx|docx|pdf|png|jpe?g|webp)$/i.test(f));
+  const file = fs.readdirSync(dir).find((f) => /\.(pptx?|docx|pdf|png|jpe?g|webp)$/i.test(f));
   if (!file) return [];
   const ext = file.split('.').pop().toLowerCase();
   const buffer = fs.readFileSync(path.join(dir, file));
   if (ext === 'pptx') return pptxImages(buffer);
+  if (ext === 'ppt') return pptImages(buffer);
   if (ext === 'docx') {
     return new AdmZip(buffer).getEntries()
       .map((e) => ({ e, type: e.entryName.split('.').pop().toLowerCase() }))
