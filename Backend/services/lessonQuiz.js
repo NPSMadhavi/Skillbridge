@@ -44,20 +44,38 @@ export function usableQuestions(parsed, limit = Infinity) {
     if (options.length < 2 || options.length > 6 || !distinct) continue;
     if (options.some((o) => !o || PLACEHOLDER_OPTION.test(o))) continue;
     if (!(answerIndex >= 0 && answerIndex < options.length)) continue;
+    // The question already says the right option, and only that one: nothing left to answer.
+    const named = options.filter((o) => question.toLowerCase().includes(o.toLowerCase()));
+    if (named.length === 1 && named[0] === options[answerIndex] && named[0].length > 3) continue;
     seen.add(question.toLowerCase());
     out.push({ question, options, answerIndex, explanation: String(raw.explanation || '').trim() });
   }
   return out.slice(0, limit);
 }
 
-export function quizPrompts({ courseTitle, lessonTitle, source, language, minQuestions, maxQuestions }) {
-  const system = `You write the quiz a teacher gives right after a lesson. Course: "${courseTitle}". Lesson: "${lessonTitle}".
+/** The lessons' texts under their titles, within the limit: a long lesson is cut before a short one loses anything. */
+export function quizSource(lessons, limit) {
+  const parts = lessons.map((l) => `Lesson "${l.title}":\n${l.text}`);
+  let left = limit - 2 * parts.length;
+  const order = parts.map((_, i) => i).sort((a, b) => parts[a].length - parts[b].length);
+  order.forEach((i, k) => {
+    parts[i] = parts[i].slice(0, Math.max(0, Math.floor(left / (order.length - k))));
+    left -= parts[i].length;
+  });
+  return parts.join('\n\n');
+}
+
+export function quizPrompts({ courseTitle, lessonTitles, source, language, minQuestions, maxQuestions }) {
+  const several = lessonTitles.length > 1;
+  const system = `You write the quiz a teacher gives right after ${several ? 'these lessons' : 'a lesson'}. Course: "${courseTitle}". ${several ? 'Lessons' : 'Lesson'}: ${lessonTitles.map((t) => `"${t}"`).join(', ')}.
 Use ONLY the lesson material you are given. Decide yourself what is worth asking and how: choose the ideas that matter most in this material and the kind of question that suits its subject.
-- Write between ${minQuestions} and ${maxQuestions} questions, as many as the material supports, each about a different point.
+- Write ${minQuestions === maxQuestions ? minQuestions : `between ${minQuestions} and ${maxQuestions}`} questions, as many as the material supports, each about a different point.${several ? '\n- Spread the questions over all the lessons: ask about every lesson once before asking about one of them again.' : ''}
 - Give each question 4 options and exactly one right answer. The wrong options must be believable mistakes about the same subject, never jokes and never about something else.
 - The right answer must be stated in the material, and the material must make every other option wrong. Add no outside facts, even true ones.
 - No "all of the above" or "none of the above": the options are shuffled.
-- Do not ask about slide numbers, the title, the document or the course itself.
+- Ask what the learner has to know, understand or do in practice. The learner heard the lesson as a talk and never saw this material: every question must make sense on its own. Never mention or ask about a slide, page, picture, image, table, document, title or the lesson itself, nor what one shows, says, lists or mentions.
+- Every question asks for the one option that is true. Never ask which option is not, except, missing, not listed or not included.
+- The question must not give away its answer: do not use the words of the right option in it.
 - The explanation says why the right answer is right, using the material. Do not refer to options by letter.
 - Write everything in ${language}.
 Return ONLY JSON: {"quiz":[{"question":"...","options":["...","...","...","..."],"answerIndex":0,"explanation":"..."}]}
@@ -96,7 +114,7 @@ export async function writeLessonQuiz({ ask, ...lesson }) {
     ask, usableQuestions(await ask(system, request), lesson.maxQuestions), lesson.source
   );
   const first = await write(user).catch((err) => {
-    console.warn(`[Quiz] First answer for "${lesson.lessonTitle}" unusable: ${err.message}`);
+    console.warn(`[Quiz] First answer for "${lesson.lessonTitles.at(-1)}" unusable: ${err.message}`);
     return [];
   });
   if (first.length >= lesson.minQuestions) return first;

@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { usableQuestions, writeLessonQuiz } from '../services/lessonQuiz.js';
+import { quizPrompts, quizSource, usableQuestions, writeLessonQuiz } from '../services/lessonQuiz.js';
 
 const q = (n, extra = {}) => ({
   question: `What does step ${n} do?`, options: ['Opens it', 'Closes it', 'Moves it', 'Checks it'], answerIndex: 1, explanation: 'It closes.', ...extra,
 });
-const lesson = { courseTitle: 'C', lessonTitle: 'L', source: 'text', language: 'English', minQuestions: 3, maxQuestions: 5 };
+const lesson = { courseTitle: 'C', lessonTitles: ['L'], source: 'text', language: 'English', minQuestions: 3, maxQuestions: 5 };
 
 test('questions that cannot be marked are dropped, never patched up', () => {
   const kept = usableQuestions({ quiz: [
@@ -15,6 +15,7 @@ test('questions that cannot be marked are dropped, never patched up', () => {
     q(3, { answerIndex: undefined }),
     q(4, { options: ['Option A', 'Option B', 'Option C', 'Option D'] }),
     q(5, { options: ['Same', 'same', 'Other', 'Last'] }),
+    q(6, { question: 'Which plan covers road safety risk?', options: ['Site plan', 'Road safety risk', 'Gate plan', 'Yard plan'] }),
   ] });
   assert.deepEqual(kept.map((x) => x.question), ['What does step 1 do?']);
 });
@@ -61,4 +62,12 @@ test('answers that only look lettered keep their first letter', () => {
   const [kept] = usableQuestions([q(1, { options: germs, answerIndex: 'E. coli' })]);
   assert.deepEqual(kept.options, germs);
   assert.equal(kept.answerIndex, 0);
+});
+
+test('every lesson has its share of a long source, and short lessons are not cut', () => {
+  const text = quizSource([{ title: 'A', text: 'a'.repeat(5000) }, { title: 'B', text: 'b'.repeat(50) }, { title: 'C', text: 'c'.repeat(5000) }], 2000);
+  assert.ok(text.length <= 2000);
+  assert.equal(text.match(/b/g).length, 50);
+  assert.ok(text.match(/a/g).length > 800 && text.match(/c/g).length > 800);
+  assert.match(quizPrompts({ ...lesson, lessonTitles: ['A', 'B'] }).system, /Lessons: "A", "B"[\s\S]*every lesson once/);
 });

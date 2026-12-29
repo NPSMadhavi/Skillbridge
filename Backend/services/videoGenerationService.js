@@ -301,7 +301,16 @@ export async function downloadOutputFile(jobId, language, filename, destPath) {
     responseType: 'stream',
     timeout: aiConfig.video.downloadTimeoutMs,
   });
-  await pipeline(res.data, fs.createWriteStream(destPath));
+  // Written next to the old file and swapped in when complete: a learner may be watching the old one,
+  // and a restart in the middle must not leave half a video behind.
+  const partPath = `${destPath}.part`;
+  try {
+    await pipeline(res.data, fs.createWriteStream(partPath));
+    fs.renameSync(partPath, destPath);
+  } catch (err) {
+    fs.rmSync(partPath, { force: true });
+    throw err;
+  }
   return destPath;
 }
 

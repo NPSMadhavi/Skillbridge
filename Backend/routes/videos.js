@@ -57,6 +57,26 @@ function parseVideoId(videoId) {
   };
 }
 
+function videoFile(videoId) {
+  const { courseId, languageCode, lessonId } = parseVideoId(videoId);
+  const dir = lessonId
+    ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
+    : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
+  return path.join(dir, 'lesson.mp4');
+}
+
+/** Changes whenever the video is made again; null when there is no file. */
+function videoVersion(file) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat ? String(Math.floor(stat.mtimeMs)) : null;
+}
+
+/** The link to a video, different for each version: a browser that mixes two versions freezes or shows an error. */
+function streamUrl(videoId) {
+  const version = videoVersion(videoFile(videoId));
+  return `/api/v1/videos/${videoId}/stream${version ? `?v=${version}` : ''}`;
+}
+
 /**
  * Collect all published VideoOutput records for a course from curriculum.videoGeneration
  * and/or existing files under Backend/uploads/courses/<courseId>/videos/.
@@ -212,7 +232,7 @@ router.get('/courses/:courseId/videos', authenticateToken, async (req, res) => {
 
     return res.json({
       courseId: course.id,
-      videos: merged,
+      videos: merged.map((v) => ({ ...v, videoUrl: streamUrl(v.id) })),
       // running=false with an in-progress status means the run was interrupted (backend restart).
       videoGeneration: videoGenerationService.describeVideoGeneration(course.id, videoGeneration, { admin: isAdmin(req) }),
     });
@@ -300,7 +320,7 @@ router.get('/courses/:courseId/video-dashboard', authenticateToken, requireRole(
         lessonId: v.lessonId == null ? null : String(v.lessonId),
         lessonNumber: v.lessonNumber ?? out.lessonNumber ?? null,
         languageCode: v.languageCode,
-        videoUrl: v.videoUrl || `/api/v1/videos/${v.id}/stream`,
+        videoUrl: streamUrl(v.id),
         subtitleUrl: v.hasSubtitles || out.hasSubtitles ? (v.subtitleUrl || `/api/v1/videos/${v.id}/subtitles`) : null,
         durationSec: v.durationSec ?? out.durationSec ?? null,
         scenes: Array.isArray(v.scenes) && v.scenes.length ? v.scenes : (out.scenes || []),
@@ -442,47 +462,24 @@ router.post('/courses/:courseId/videos/retry-failed', authenticateToken, require
 // 3. GET /api/v1/videos/:videoId/stream — serve MP4 with HTTP 206 Range support & JWT (?token= or Bearer)
 router.get('/videos/:videoId/stream', authenticateToken, async (req, res) => {
   try {
-    const { courseId, languageCode, lessonId } = parseVideoId(req.params.videoId);
+    const { courseId } = parseVideoId(req.params.videoId);
     if (!(await canOpenVideo(req, courseId, req.params.videoId))) {
       return res.status(404).json({ error: 'Video not found.' });
     }
-    const langDir = lessonId
-      ? videoGenerationService.getLessonVideoDir(courseId, languageCode, lessonId)
-      : path.join(videoGenerationService.getCourseVideosDir(courseId), languageCode);
-    const mp4Path = path.join(langDir, 'lesson.mp4');
-
-    if (!fs.existsSync(mp4Path)) {
+    const file = videoFile(req.params.videoId);
+    const version = videoVersion(file);
+    // A link to a video that has since been made again: its remaining parts are gone, and parts of the
+    // new file must not be joined to it. The player asks for the new link.
+    if (!version || (req.query.v && req.query.v !== version)) {
       return res.status(404).json({ error: 'Video file not found.' });
     }
-
-    const stat = fs.statSync(mp4Path);
-    const fileSize = stat.size;
-    const range = req.headers.range;
-
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-
-    if (range) {
-      const parts = range.replace(/bytes=/, '').split('-');
-      const start = parseInt(parts[0], 10);
-      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-      const safeStart = Number.isFinite(start) && start >= 0 ? start : 0;
-      const safeEnd = Number.isFinite(end) && end < fileSize ? end : fileSize - 1;
-      const chunksize = (safeEnd - safeStart) + 1;
-
-      res.writeHead(206, {
-        'Content-Range': `bytes ${safeStart}-${safeEnd}/${fileSize}`,
-        'Content-Length': chunksize,
-        'Content-Type': 'video/mp4',
-      });
-      return fs.createReadStream(mp4Path, { start: safeStart, end: safeEnd }).pipe(res);
-    }
-
-    res.writeHead(200, {
-      'Content-Length': fileSize,
-      'Content-Type': 'video/mp4',
+    return res.sendFile(file, {
+      dotfiles: 'allow',
+      cacheControl: false,
+      headers: { 'Cache-Control': req.query.v ? 'private, max-age=3600' : 'private, no-cache' },
+    }, (err) => {
+      if (err && !res.headersSent) res.status(err.status || 500).json({ error: 'Failed to stream video.' });
     });
-    return fs.createReadStream(mp4Path).pipe(res);
   } catch (err) {
     console.error('[Videos] Stream error:', err.message);
     return res.status(500).json({ error: 'Failed to stream video.' });

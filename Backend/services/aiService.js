@@ -1699,15 +1699,17 @@ CRITICAL ARCHITECTURE RULES (MEANING-BASED CHUNKING):
     return generatedChunks;
   }
 
-  /** Quiz for one lesson, written by the model from the lesson's own text (services/lessonQuiz.js). */
-  async generateLessonQuiz(courseTitle, lessonTitle, source, language = 'English', options = {}) {
+  /** Quiz for one or more lessons, written by the model from their own text (services/lessonQuiz.js). */
+  async generateLessonQuiz(courseTitle, lessonTitles, source, language = 'English', options = {}) {
+    const { minQuestions, maxQuestions, finalMaxQuestions } = aiConfig.quiz;
+    const perLesson = Math.min(finalMaxQuestions, lessonTitles.length);
     return writeLessonQuiz({
       courseTitle,
-      lessonTitle,
-      source: String(source || '').slice(0, aiConfig.quiz.sourceChars),
+      lessonTitles,
+      source,
       language,
-      minQuestions: aiConfig.quiz.minQuestions,
-      maxQuestions: aiConfig.quiz.maxQuestions,
+      minQuestions: Math.max(minQuestions, perLesson),
+      maxQuestions: Math.max(maxQuestions, perLesson),
       ask: async (system, user) => this._parseJsonObject(await this._callLLM(system, user, true, [], options)),
     });
   }

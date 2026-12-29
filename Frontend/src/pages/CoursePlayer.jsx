@@ -2104,6 +2104,11 @@ const CoursePlayer = ({
   // Which course the lesson-video list has been loaded for: until then the page cannot know
   // whether a lesson has a video, so nothing may start narrating.
   const [videoInfoCourseId, setVideoInfoCourseId] = useState(null)
+  const loadVideosRef = useRef(null)
+  // A video that broke off (connection lost, or it was made again meanwhile) is opened once more.
+  const [videoReopened, setVideoReopened] = useState(0)
+  const videoErrorsRef = useRef({ count: 0, at: 0 })
+  const lastWatchedRef = useRef(null)
   useEffect(() => {
     if (!course?.id) return;
     let active = true;
@@ -2132,6 +2137,7 @@ const CoursePlayer = ({
           if (lastVg?.pending && lastVg.playerRefreshMs) timer = setTimeout(load, lastVg.playerRefreshMs);
         });
     };
+    loadVideosRef.current = () => { if (timer) clearTimeout(timer); load(); };
     load();
     return () => { active = false; if (timer) clearTimeout(timer); };
   }, [course?.id, selectedLanguageCode]);
@@ -2163,6 +2169,7 @@ const CoursePlayer = ({
     }
     return null;
   }, [publishedVideos, activeLesson?.id, course?.lessons, courseVideosMap, selectedLanguageCode]);
+  const videoKey = `${activeLanguageVideo?.language}-${activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url}-${videoReopened}`;
   const hasAnyCourseVideo = Boolean(activeLanguageVideo?.videoUrl || activeLanguageVideo?.mp4Url);
   const lessonVideoReady = Boolean(activeLanguageVideo?.lessonId != null && String(activeLanguageVideo.lessonId) === String(activeLesson?.id));
   // Lessons are taught only by their generated video. What the player shows (first match wins):
@@ -3190,16 +3197,33 @@ const CoursePlayer = ({
               <>
                 <video
                   ref={videoPlayerRef}
-                  key={`${activeLanguageVideo.language}-${activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url}`}
+                  key={videoKey}
                   src={api.getAuthenticatedMediaUrl(activeLanguageVideo.videoUrl || activeLanguageVideo.mp4Url)}
                   preload="auto"
                   controls
                   playsInline
                   autoPlay={autoPlayNextVideoRef.current}
-                  onLoadedMetadata={() => {
+                  onLoadedMetadata={(e) => {
                     if (videoPlayerRef.current) {
                       videoPlayerRef.current.playbackRate = videoPlaybackRate;
                     }
+                    // Opened again while it was being watched: go on from the same place.
+                    const last = lastWatchedRef.current;
+                    if (last && last.key !== videoKey && last.lessonId === activeLesson?.id && last.language === activeLanguageVideo.language) {
+                      const v = e.currentTarget;
+                      v.currentTime = Math.min(last.time, Math.max(0, v.duration - 1));
+                      if (last.playing) v.play().catch(() => {});
+                    }
+                  }}
+                  onError={(e) => {
+                    const errors = videoErrorsRef.current;
+                    errors.count += 1;
+                    errors.at = e.currentTarget.currentTime;
+                    if (errors.count > 5) return;
+                    setTimeout(() => {
+                      loadVideosRef.current?.();
+                      setVideoReopened((n) => n + 1);
+                    }, 2000 * errors.count);
                   }}
                   onPlay={(e) => {
                     autoPlayNextVideoRef.current = false;
@@ -3213,12 +3237,21 @@ const CoursePlayer = ({
                     wasVideoPlayingRef.current = false;
                     voiceManagerRef.current?.setLecturePlaying?.(true);
                   }}
-                  onPause={() => {
+                  onPause={(e) => {
+                    // A video that breaks off also reports a pause: it still has to go on when reopened.
+                    if (lastWatchedRef.current && !e.currentTarget.error) lastWatchedRef.current.playing = false;
                     videoPausedAtRef.current = Date.now();
                     voiceManagerRef.current?.setLecturePlaying?.(false);
                   }}
                   onTimeUpdate={(e) => {
                     const t = Math.floor(e.currentTarget.currentTime || 0);
+                    if (Math.abs(e.currentTarget.currentTime - videoErrorsRef.current.at) > 10) videoErrorsRef.current.count = 0; // it plays again
+                    if (!e.currentTarget.error) {
+                      lastWatchedRef.current = {
+                        key: videoKey, lessonId: activeLesson?.id, language: activeLanguageVideo.language,
+                        time: e.currentTarget.currentTime, playing: !e.currentTarget.paused,
+                      };
+                    }
                     setElapsedSeconds(t);
                     elapsedSecondsRef.current = t;
                     if (activeLesson?.id && t > 0 && t % 5 === 0) {

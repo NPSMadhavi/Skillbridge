@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'react-toastify'
 import { api } from '../../services/api'
+import { courseNews, courseState } from '../../utils/courseNews'
 import VideoDashboard from '../../components/admin/VideoDashboard'
 
 const VIDEO_STATUS_LABELS = {
@@ -108,15 +109,20 @@ const AdminCourses = () => {
     fetchCourses()
   }, [])
 
-  // Auto-poll courses list while any course is being processed by the AI service
+  // Say so when a course's lessons or videos have been finished.
+  const seenRef = useRef(new Map())
   useEffect(() => {
-    if (!coursesList.some(isCourseProcessing)) return
+    courseNews(seenRef.current, coursesList).forEach(({ type, text }) => toast[type](text, { autoClose: 10000 }))
+    coursesList.forEach((c) => seenRef.current.set(c.id, courseState(c)))
+  }, [coursesList])
 
+  // Read the list again: often while a document is being processed, else now and then for the videos.
+  useEffect(() => {
     const timer = setInterval(async () => {
       const latest = await api.getCourses().catch(() => [])
       // getCourses answers [] when the server is busy: keep the list and ask again.
       if (latest?.length) setCoursesList(latest)
-    }, 3000)
+    }, coursesList.some(isCourseProcessing) ? 3000 : 20000)
     return () => clearInterval(timer)
   }, [coursesList])
 
@@ -165,12 +171,7 @@ const AdminCourses = () => {
             outputs: res.videos || res.videoGeneration.outputs || [],
           })
           const nextSt = String(res.videoGeneration.status || '').toUpperCase()
-          if (nextSt === 'COMPLETED') {
-            toast.success('Lesson videos are ready!')
-            fetchCourses()
-          } else if (nextSt === 'FAILED') {
-            toast.error(res.videoGeneration.error || 'Video generation failed.')
-          }
+          if (nextSt === 'COMPLETED' || nextSt === 'FAILED') fetchCourses() // shows the message
         }
       } catch (_) {}
     }, videoRefreshMs)
@@ -443,7 +444,7 @@ const AdminCourses = () => {
                     </p>
                     {course.curriculum?.videoGeneration?.status === 'COMPLETED' && (
                       <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-semibold text-ok w-fit">
-                        <span>AI Video Ready ({Object.keys(course.curriculum.videoGeneration.videos || {}).length} langs)</span>
+                        <span>Lesson videos ready</span>
                       </div>
                     )}
                     <div className="mt-4 border-t border-line pt-4 flex items-center justify-end text-xs">

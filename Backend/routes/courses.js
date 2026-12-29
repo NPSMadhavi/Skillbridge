@@ -23,7 +23,7 @@ import { resolveLanguageInfo, textMatchesLanguage } from '../utils/language.js';
 import { cleanUnsupportedWords, stripSlidePlaceholders, isBinaryNoiseText, isPlaceholderTitle } from '../utils/contentQuality.js';
 import { getPythonServiceUrl, getGatewayApiKey } from '../config/gateway.js';
 import aiConfig, { openAiReady } from '../config/aiConfig.js';
-import { QUIZ_PASS_MARK, markQuiz, quizFile, readSavedQuiz, savedLessonQuiz } from '../services/lessonQuiz.js';
+import { QUIZ_PASS_MARK, markQuiz, quizFile, quizSource, readSavedQuiz, savedLessonQuiz } from '../services/lessonQuiz.js';
 import { formatGatewayError } from '../utils/gatewayError.js';
 import { publicErrorMessage } from '../utils/publicError.js';
 
@@ -1865,6 +1865,7 @@ function formatCourseForCatalog(course) {
 
     const currentProcessingStatus = curriculumSummary.processingStatus || (chunksCount > 0 ? 'COMPLETED' : 'UNKNOWN');
     const currentIsAiGenerating = Boolean(curriculumSummary.isAiGenerating);
+    const videos = curriculumSummary.videoGeneration || {};
 
     return {
       id: course.id,
@@ -1883,6 +1884,7 @@ function formatCourseForCatalog(course) {
         fileName: course.fileName,
         processingStatus: currentProcessingStatus,
         isAiGenerating: currentIsAiGenerating,
+        videoGeneration: videos.status ? { status: videos.status, failedCount: videos.failedLessons?.length || 0 } : null,
         slides: slideSummaries,
         pages: pageSummaries,
         includes: curriculumSummary.includes,
@@ -1997,8 +1999,9 @@ router.get('/', authenticateToken, async (req, res) => {
       }
 
       const formatted = courses.map(formatCourseForCatalog);
-      // Not while a document is being processed: the admin page is waiting to see it finish.
-      if (!formatted.some((c) => c.processingStatus === 'PROCESSING')) {
+      // Not while a document is being processed or videos are made: the admin page is waiting to see it finish.
+      const videosRunning = (c) => c.curriculum.videoGeneration?.status && !VIDEO_TERMINAL_STATUSES.includes(c.curriculum.videoGeneration.status);
+      if (!formatted.some((c) => c.processingStatus === 'PROCESSING' || videosRunning(c))) {
         catalogCacheByTenant.set(tenantKey, { data: formatted, time: now });
       }
       return res.json(formatted);
@@ -3172,12 +3175,22 @@ router.post('/:id/page/:pageNum/explain', ...companyCourse, async (req, res) => 
 });
 
 /**
- * What a lesson's quiz is written from: its own slides or sections; else the closest parts of the
- * course found in this company's database; else the document's text. Empty when there is nothing to ask about.
+ * What the quiz after a lesson is written from: all lessons of its chapter so far, and after the last
+ * lesson the whole course. Their own slides or sections; else the closest parts of the course found in
+ * this company's database; else the document's text. The source is empty when there is nothing to ask about.
+ * Returns { titles, source }.
  */
-async function lessonQuizText(targetPrisma, course, curriculum, lesson) {
-  const own = buildLessonSlideSource(lesson, Array.isArray(curriculum.slides) ? curriculum.slides : []).text;
-  if (own.length >= 40) return own;
+async function quizMaterial(targetPrisma, course, curriculum, lessons, index) {
+  let first = index;
+  while (first > 0 && (index === lessons.length - 1 || !endsChapter(lessons, first - 1, course.title))) first -= 1;
+  const slides = Array.isArray(curriculum.slides) ? curriculum.slides : [];
+  const own = lessons.slice(first, index + 1)
+    // Without "Slide 4:" in front: learners never see slide numbers.
+    .map((l) => ({ title: l.title, text: buildLessonSlideSource(l, slides).blocks.map((b) => b.replace(/^(?:Slide|Section) \d+:?\s*/, '')).join('\n\n') }))
+    .filter((l) => l.text.length >= 40);
+  const material = (parts) => ({ titles: parts.map((l) => l.title), source: quizSource(parts, aiConfig.quiz.sourceChars) });
+  if (own.length) return material(own);
+  const lesson = lessons[index];
   const chunks = await vectorChunkService.querySimilarChunks(targetPrisma, course.id, lesson.title, 5, {
     lessonTitle: lesson.title,
     topicFilter: lesson.title
@@ -3186,7 +3199,7 @@ async function lessonQuizText(targetPrisma, course, curriculum, lesson) {
     return [];
   });
   const text = chunks.map((c) => c.text).filter(Boolean).join('\n\n') || course.fileText || '';
-  return text.trim().length >= 40 ? text : '';
+  return text.trim().length >= 40 ? material([{ title: lesson.title, text }]) : { titles: [], source: '' };
 }
 
 /** The course's lessons as the player shows them, with text ids. */
@@ -3218,14 +3231,14 @@ router.post('/:id/lessons/:lessonId/quiz', ...companyCourse, async (req, res) =>
     const lesson = lessons.find((l) => l.id === String(req.params.lessonId)) || lessons.find((l) => l.title === lessonTitle);
     if (!lesson) return res.status(404).json({ error: 'Lesson not found.' });
 
-    const source = await lessonQuizText(targetPrisma, course, curriculum, lesson);
+    const { titles, source } = await quizMaterial(targetPrisma, course, curriculum, lessons, lessons.indexOf(lesson));
     if (!source) return res.json({ quiz: [], noQuiz: true });
 
     // No abort signal: the quiz is saved for everyone, also when the person who asked first leaves.
     const quiz = await savedLessonQuiz(
       quizFile(course.id, lesson.id, targetLangInfo.code),
       source,
-      () => aiService.generateLessonQuiz(course.title, lesson.title, source, targetLanguage, { timeoutMs: aiConfig.jsonTimeoutMs })
+      () => aiService.generateLessonQuiz(course.title, titles, source, targetLanguage, { timeoutMs: aiConfig.jsonTimeoutMs })
     );
     res.json({ quiz, passMark: QUIZ_PASS_MARK, language: targetLangInfo });
   } catch (error) {
@@ -3311,7 +3324,7 @@ router.post('/:id/progress', ...companyCourse, async (req, res) => {
       const reported = new Set([completedLessonId, ...(Array.isArray(completedLessonIds) ? completedLessonIds : [])].map(String));
       for (const [index, lesson] of lessons.entries()) {
         if (!reported.has(lesson.id) || done.has(lesson.id)) continue;
-        if (endsChapter(lessons, index, course.title) && await lessonQuizText(targetPrisma, course, curriculum, lesson)) continue;
+        if (endsChapter(lessons, index, course.title) && (await quizMaterial(targetPrisma, course, curriculum, lessons, index)).source) continue;
         done.add(lesson.id);
       }
     }

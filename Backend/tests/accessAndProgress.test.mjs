@@ -110,6 +110,24 @@ test('videos and subtitles only open for learners of the course', async () => {
   assert.deepEqual(await statuses(), [403, 404, 404]);
 });
 
+test('a video made again gets a new link, and the old link never serves the new file', async () => {
+  const dir = path.join('uploads', 'courses', 'c1', 'videos', 'en');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'lesson.mp4');
+  const link = async () => (await call('GET', '/courses/c1/videos')).json.videos[0].videoUrl.replace('/api/v1', '');
+  const part = (url) => fetch(base + url, { headers: { Authorization: `Bearer ${token()}`, Range: 'bytes=2-' } });
+  fs.writeFileSync(file, 'first');
+  fs.utimesSync(file, 1000, 1000);
+  const old = await link();
+  const res = await part(old);
+  assert.deepEqual([res.status, res.headers.get('content-range'), res.headers.get('content-type'), await res.text()], [206, 'bytes 2-4/5', 'video/mp4', 'rst']);
+  fs.writeFileSync(file, 'second');
+  assert.equal((await part(old)).status, 404);
+  assert.notEqual(await link(), old);
+  assert.equal(await (await part(await link())).text(), 'cond');
+  assert.equal((await part('/videos/c1__en/stream')).headers.get('cache-control'), 'private, no-cache');
+});
+
 test('face login needs only the face, and finds the person in their own company first', async (t) => {
   const { tenantService } = await import('../services/tenantService.js');
   const other = { ...user, id: 'u9', email: 'u9@beta.com', faceEmbedding: 'FACE-9' };
@@ -140,7 +158,8 @@ test('face login needs only the face, and finds the person in their own company 
 });
 
 test('a course is only finished by watching the lessons and passing the chapter quizzes', async () => {
-  aiService.generateLessonQuiz = async () => { writes += 1; await new Promise((r) => { setTimeout(r, 20); }); return QUIZ; };
+  const about = [];
+  aiService.generateLessonQuiz = async (_course, titles, source) => { writes += 1; about.push(titles.join()); assert.equal((source.match(/^Lesson "/gm) || []).length, titles.length); assert.doesNotMatch(source, /Section 1/); await new Promise((r) => { setTimeout(r, 20); }); return QUIZ; };
   const quizUrl = (id) => `/courses/c1/lessons/${id}/quiz`;
   const right = QUIZ.map((q) => q.options[0]);
   const twoRight = right.map((a, i) => (i < 2 ? a : 'wrong'));
@@ -167,6 +186,7 @@ test('a course is only finished by watching the lessons and passing the chapter 
   course.curriculum.lessons[1].sourceSections[0].text += ' New rule.';
   await call('POST', quizUrl(2), { lessonTitle: 'Lesson 2', language: 'en' });
   assert.equal(writes, 3, 'a changed lesson gets a new quiz');
+  assert.deepEqual(about, ['Lesson 1,Lesson 2', 'Lesson 1,Lesson 2,Lesson 3', 'Lesson 1,Lesson 2'], 'a chapter quiz covers its lessons, the last one the whole course');
 });
 
 test('course assignments are replaced together or not at all', async () => {

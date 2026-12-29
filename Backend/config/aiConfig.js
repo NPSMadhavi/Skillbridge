@@ -100,6 +100,8 @@ function buildConfig() {
     quiz: {
       minQuestions: Math.max(1, int('QUIZ_MIN_QUESTIONS', 3)),
       maxQuestions: Math.max(1, int('QUIZ_MAX_QUESTIONS', 5)),
+      // The quiz after the last lesson covers the whole course, about one question per lesson up to this.
+      finalMaxQuestions: Math.max(1, int('QUIZ_FINAL_MAX_QUESTIONS', 10)),
       sourceChars: int('QUIZ_SOURCE_CHARS', 12000),
     },
 
