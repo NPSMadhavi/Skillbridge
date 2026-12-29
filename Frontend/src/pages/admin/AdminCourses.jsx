@@ -13,6 +13,16 @@ const VIDEO_STATUS_LABELS = {
   CANCELLED: 'Stopped',
 }
 
+// True while the server is still turning the uploaded document into lessons.
+const isCourseProcessing = (course) => {
+  try {
+    const curr = typeof course?.curriculum === 'string' ? JSON.parse(course.curriculum || '{}') : (course?.curriculum || {})
+    return Boolean(course?.isAiGenerating || curr.isAiGenerating || course?.processingStatus === 'PROCESSING' || curr.processingStatus === 'PROCESSING')
+  } catch (_) {
+    return false
+  }
+}
+
 const AdminCourses = () => {
   const [coursesList, setCoursesList] = useState([])
   const [loading, setLoading] = useState(false)
@@ -100,18 +110,12 @@ const AdminCourses = () => {
 
   // Auto-poll courses list while any course is being processed by the AI service
   useEffect(() => {
-    const hasProcessing = coursesList.some((c) => {
-      try {
-        const curr = typeof c.curriculum === 'string' ? JSON.parse(c.curriculum || '{}') : (c.curriculum || {})
-        return c.isAiGenerating || curr.isAiGenerating || c.processingStatus === 'PROCESSING' || curr.processingStatus === 'PROCESSING'
-      } catch (_) {
-        return false
-      }
-    })
-    if (!hasProcessing) return
+    if (!coursesList.some(isCourseProcessing)) return
 
-    const timer = setInterval(() => {
-      fetchCourses()
+    const timer = setInterval(async () => {
+      const latest = await api.getCourses().catch(() => [])
+      // getCourses answers [] when the server is busy: keep the list and ask again.
+      if (latest?.length) setCoursesList(latest)
     }, 3000)
     return () => clearInterval(timer)
   }, [coursesList])
@@ -123,7 +127,8 @@ const AdminCourses = () => {
     try {
       const detailed = await api.getCourseDetail(course.id)
       if (detailed) {
-        setViewingCourse(detailed)
+        // The window may have been closed, or show another course, by now.
+        setViewingCourse((open) => (open?.id === detailed.id ? detailed : open))
         setVideoStatus(detailed?.curriculumData?.videoGeneration || detailed?.curriculum?.videoGeneration || null)
       }
       const vRes = await api.getCourseVideos(course.id).catch(() => null)
@@ -139,6 +144,13 @@ const AdminCourses = () => {
       setViewDetailsLoading(false)
     }
   }
+
+  // The open details window loads its lessons once the list shows that they are written.
+  useEffect(() => {
+    if (!isCourseProcessing(viewingCourse)) return
+    const latest = coursesList.find((c) => c.id === viewingCourse.id)
+    if (latest && !isCourseProcessing(latest)) handleOpenView(latest)
+  }, [coursesList, viewingCourse])
 
   useEffect(() => {
     if (!viewingCourse?.id) return

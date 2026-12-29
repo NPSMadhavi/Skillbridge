@@ -1997,7 +1997,10 @@ router.get('/', authenticateToken, async (req, res) => {
       }
 
       const formatted = courses.map(formatCourseForCatalog);
-      catalogCacheByTenant.set(tenantKey, { data: formatted, time: now });
+      // Not while a document is being processed: the admin page is waiting to see it finish.
+      if (!formatted.some((c) => c.processingStatus === 'PROCESSING')) {
+        catalogCacheByTenant.set(tenantKey, { data: formatted, time: now });
+      }
       return res.json(formatted);
     }
 
